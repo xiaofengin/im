@@ -1,0 +1,75 @@
+{
+  "server": {
+    "name": "imserver",
+    "region": "local",
+    "shutdown_timeout": "120s",
+    "role_stop_timeout": "30s"
+  },
+  "log": {
+    "level": "info",
+    "format": "json",
+    "output": "stdout",
+    "source": false
+  },
+  "mysql": {
+    "dsn": "im:im123456@tcp(127.0.0.1:3306)/im?charset=utf8mb4&parseTime=true&loc=Local",
+    "max_open_conns": 50,
+    "max_idle_conns": 10,
+    "conn_max_lifetime": "30m",
+    "conn_max_idle_time": "5m"
+  },
+  "redis": {
+    "addr": "127.0.0.1:6379",
+    "cluster_addrs": [],
+    "username": "",
+    "password": "",
+    "db": 0,
+    "dial_timeout": "3s"
+  },
+  "kafka": {
+    "brokers": ["127.0.0.1:9092"],
+    "client_id": "imserver"
+  },
+  "etcd": {
+    "endpoints": ["127.0.0.1:2379"],
+    "dial_timeout": "3s",
+    "prefix": "/im"
+  },
+  "jwt": {
+    "issuer": "im",
+    "private_key": "deploy/dev/keys/jwt_private.pem",
+    "public_key": "deploy/dev/keys/jwt_public.pem",
+    "access_ttl": "24h"
+  },
+  "single_chat": {
+    "callback_on_first_message": false,
+    "callback_url": "",
+    "callback_secret": "",
+    "callback_timeout": "5s",
+    "callback_fail_open": false,
+    "callback_cache_ttl": "60s"
+  },
+  "retention": {
+    "single": { "days": 365, "max_messages": 10000 },
+    "group": { "days": 365, "max_messages": 50000 },
+    "system": { "days": 90, "max_messages": 1000 },
+    "user_events_days": 30,
+    "run_at": "04:00",
+    "batch_size": 2000,
+    "batch_pause": "50ms"
+  },
+  "multi_device": {
+    "mobile": 1,
+    "pc": 1,
+    "web": 3,
+    "platform_class": {
+      "1": "mobile",
+      "2": "mobile",
+      "3": "mobile",
+      "4": "pc",
+      "5": "pc",
+      "6": "pc",
+      "7": "web"
+    }
+  }
+}

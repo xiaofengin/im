@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.26"
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            server/go.mod
+            sdk/core/go.mod
+
+      - name: gofmt
+        run: |
+          cd server
+          test -z "$(gofmt -l ./cmd ./internal ./pkg)" || (echo "以下文件未格式化："; gofmt -l ./cmd ./internal ./pkg; exit 1)
+
+      - name: go vet
+        run: cd server && go vet ./...
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.1
+          working-directory: server
+
+      - name: buf lint
+        uses: bufbuild/buf-setup-action@v1
+        with:
+          version: "1.47.2"
+
+      - name: buf lint proto
+        run: cd api/proto && buf lint
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: server/go.mod
+
+      - name: Unit tests
+        run: cd server && go test -race -count=1 -coverprofile=coverage.out ./...
+
+      - name: Coverage summary
+        run: cd server && go tool cover -func=coverage.out | tail -1
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: server/go.mod
+
+      - name: Build imserver
+        run: |
+          cd server
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w -X github.com/xiaofeng/im/server/pkg/version.Version=${GITHUB_SHA::7}" \
+            -o ../bin/imserver ./cmd/imserver
+
+      - name: Smoke test
+        run: |
+          ../bin/imserver --version

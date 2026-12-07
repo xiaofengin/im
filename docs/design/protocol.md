@@ -1,0 +1,531 @@
+# 通信协议
+
+> 版本：v0.4（与 [PLAN.md](../PLAN.md) v0.4 对应）
+> 相关文档：[database.md](database.md)（表结构）· [client-api.md](client-api.md)（客户端 API）· [friend.md](friend.md)（好友关系集成）
+
+---
+
+## 1. 传输层
+
+| 项 | 约定 |
+|---|---|
+| 地址 | `wss://{host}/ws` |
+| 子协议 | `Sec-WebSocket-Protocol: im.v1` |
+| 帧类型 | 只用 Binary 帧，内容为 protobuf 编码的 `Frame`；Text 帧直接断开 |
+| TLS | 1.2 及以上，优先 1.3 |
+| 单帧上限 | 上行 64KB；下行 1MB（批量事件）。超出时上行连接被关闭，下行由服务端自动拆分 |
+| 压缩 | 不启用 permessage-deflate。`body` 超过 1KB 时使用 gzip，并设置 `flags` 的 bit0 |
+| 文件 | 不经过 WebSocket，通过预签名 URL 直传对象存储（cmd 705） |
+| proto 包 | `im.v1`，文件位于 `api/proto/im/v1/` |
+
+---
+
+## 2. 帧结构
+
+```protobuf
+message Frame {
+  uint32 cmd      = 1;  // 命令号，见 §4
+  uint64 req_id   = 2;  // 请求 ID：客户端每个连接从 1 递增；响应原样带回；服务端主动推送时为 0
+  uint32 flags    = 3;  // 见下表
+  int32  code     = 4;  // 响应码：0=成功，其他见 §7（只在响应帧中使用）
+  string msg      = 5;  // 错误说明（只用于调试，客户端不要直接展示）
+  bytes  body     = 6;  // 请求 / 响应 / 推送的具体内容（protobuf）
+  string trace_id = 7;  // 链路追踪 ID，客户端可以不填，由网关生成
+}
+```
+
+| flags 位 | 含义 |
+|---|---|
+| bit0 (0x1) | body 已 gzip 压缩 |
+| bit1 (0x2) | 这是一个响应帧（cmd 与请求相同，用 req_id 匹配） |
+
+**规则**
+- 响应帧与请求使用**同一个 cmd**，并设置 bit1。没有单独的「响应命令号」。
+- `req_id` 只在单个连接内有效。重连后客户端从 1 重新计数，旧连接上的未完成请求一律视为失败（由 SDK 决定是否重试）。
+- 名称说明：`req_id` 是请求编号，`seq` 只用于表示会话事件或用户事件的序号，两者不要混用。
+
+---
+
+## 3. 连接流程
+
+```
+客户端                                   服务端
+  │── WebSocket 握手 (wss /ws) ─────────►│
+  │── AUTH (cmd 100) ───────────────────►│  必须是第一帧，5 秒内未收到则关闭（4006）
+  │◄── AUTH 响应 (uid, user_seq, 配置) ───│  失败时返回错误码并关闭（4001/4003/4004）
+  │                                      │  鉴权成功后，服务端开始推送事件（cmd 400）
+  │── SYNC_USER_EVENTS (300) ───────────►│  恢复流程，见 §9
+  │── SYNC_CONVERSATIONS (302) ─────────►│
+  │── SYNC_CHANNEL_EVENTS (301) ×N ─────►│
+  │                                      │
+  │── PING (101) 每 heartbeat_sec 秒 ─────►│  默认 30 秒，由 AUTH 响应下发
+  │◄── PING 响应 ─────────────────────────│  10 秒未收到响应则判定断线
+  │                                      │  服务端 90 秒内未收到任何帧则关闭
+```
+
+---
+
+## 4. 命令表
+
+「权限」列：`user` 表示所有已登录用户（另有业务规则，例如必须是群成员）；`admin` 表示持有管理员 JWT 的调用方（通过 REST API 签发，不存储在用户表中）。
+
+### 4.1 连接（1xx）
+
+| cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |
+|---|---|---|---|---|---|---|
+| 100 | AUTH | C→S | `AuthReq` | `AuthResp` | — | 必须是第一帧 |
+| 101 | PING | C→S | 空 | 空 | user | 心跳。任何其他帧也会刷新服务端的空闲计时 |
+| 103 | KICK | S→C | — | — | — | 推送 `KickNotify`（原因、踢人设备的信息），随后关闭连接 |
+| 104 | LOGOUT | C→S | `LogoutReq` | 空 | user | 标记设备已登出（不再推送），服务端随后以 1000 关闭连接 |
+| 105 | REFRESH_TOKEN | C→S | `RefreshTokenReq` | `RefreshTokenResp` | user | token 到期前在当前连接上换新 token，不需要断开 |
+
+### 4.2 消息（2xx）
+
+| cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |
+|---|---|---|---|---|---|---|
+| 200 | SEND_MSG | C→S | `SendMsgReq` | `SendMsgResp` | user | 按 `(cid, sender, client_msg_id)` 幂等；单聊会话存在时校验 `friend_deleted`（40012）；会话不存在时走「首次发消息判定」，见 §11.3 |
+| 201 | EDIT_MSG | C→S | `EditMsgReq` | `EditMsgResp` | user | 只能编辑自己发的消息，并且在编辑时限内；产生事件 102 |
+| 202 | RECALL_MSG | C→S | `RecallMsgReq` | `RecallMsgResp` | user | 本人在时限内；群主和群管理员可以不限时撤回成员的消息；admin 不受限制。产生事件 103 |
+| 203 | DELETE_MSG | C→S | `DeleteMsgReq` | `DeleteMsgResp` | user / admin | `scope=SELF`：只对自己隐藏（事件 205）；`scope=ALL`：对所有人删除，**只有 admin 可用**（事件 104） |
+| 204 | CLEAR_HISTORY | C→S | `ClearHistoryReq` | `ClearHistoryResp` | user | 清空自己在该会话的聊天记录（事件 203） |
+| 205 | MARK_READ | C→S | `MarkReadReq` | `MarkReadResp` | user | 上报已读 seq；服务端 1 秒内合并写入（事件 201、301） |
+
+### 4.3 同步与查询（3xx）
+
+| cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |
+|---|---|---|---|---|---|---|
+| 300 | SYNC_USER_EVENTS | C→S | `SyncUserEventsReq` | `SyncUserEventsResp` | user | 按 user_seq 拉取用户事件 |
+| 301 | SYNC_CHANNEL_EVENTS | C→S | `SyncChannelEventsReq` | `SyncChannelEventsResp` | user（成员） | 按 channel_seq 拉取会话事件；只返回 `>= start_seq` 的事件 |
+| 302 | SYNC_CONVERSATIONS | C→S | `SyncConversationsReq` | `SyncConversationsResp` | user | 增量拉取有变化的会话摘要；`since_ts=0` 表示全量 |
+| 303 | GET_CONVERSATION | C→S | `GetConversationReq` | `Conversation` | user（成员） | 单个会话摘要 |
+| 304 | GET_MESSAGES | C→S | `GetMessagesReq` | `GetMessagesResp` | user（成员） | 按 seq 分页拉取消息的**当前状态**（历史漫游、补大空洞） |
+| 305 | GET_READ_RECEIPT | C→S | `GetReadReceiptReq` | `GetReadReceiptResp` | user（成员） | 群聊中某条消息的已读、未读人数和名单 |
+
+### 4.4 服务端推送（4xx）
+
+| cmd | 名称 | 方向 | 内容 | 说明 |
+|---|---|---|---|---|
+| 400 | EVENT_PUSH | S→C | `EventPush { repeated Event events }` | 所有事件都用这个命令下发；可以一次包含多个事件。**客户端不回 ACK**，可靠性由 seq 同步保证 |
+
+### 4.5 会话与群组（5xx）
+
+| cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |
+|---|---|---|---|---|---|---|
+| 500 | SET_CONV_SETTINGS | C→S | `SetConvSettingsReq` | 空 | user（成员） | 置顶、免打扰（事件 202） |
+| 510 | CREATE_GROUP | C→S | `CreateGroupReq` | `Conversation` | user | 按 `create_req_id` 幂等（事件 110、120） |
+| 511 | UPDATE_GROUP | C→S | `UpdateGroupReq` | 空 | 群主 / 群管理员 / admin | 名称、头像、公告、扩展字段、邀请方式（事件 111） |
+| 512 | DISMISS_GROUP | C→S | `DismissGroupReq` | 空 | 群主 / admin | 事件 113 |
+| 513 | TRANSFER_GROUP | C→S | `TransferGroupReq` | 空 | 群主 | 事件 112 |
+| 514 | ADD_MEMBERS | C→S | `AddMembersReq` | `AddMembersResp` | 按 invite_mode | 返回成功和失败的名单（事件 120） |
+| 515 | REMOVE_MEMBERS | C→S | `RemoveMembersReq` | 空 | 群主 / 群管理员 / admin | 群管理员只能移除普通成员（事件 121、204） |
+| 516 | QUIT_GROUP | C→S | `QuitGroupReq` | 空 | 成员 | 群主需要先转让（事件 121、204） |
+| 517 | SET_MEMBER_ROLE | C→S | `SetMemberRoleReq` | 空 | 群主 | 设置或取消群管理员（事件 122） |
+| 518 | MUTE_MEMBER | C→S | `MuteMemberReq` | 空 | 群主 / 群管理员 | `duration_sec=0` 表示解除禁言（事件 122） |
+| 519 | MUTE_ALL | C→S | `MuteAllReq` | 空 | 群主 / 群管理员 | 全员禁言开关（事件 111） |
+| 520 | GET_GROUP | C→S | `GetGroupReq` | `GroupInfo` | user（成员） | 群资料 |
+| 521 | GET_MEMBERS | C→S | `GetMembersReq` | `GetMembersResp` | user（成员） | 分页拉取全部成员；之后靠成员事件增量更新 |
+
+### 4.6 用户（7xx）
+
+| cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |
+|---|---|---|---|---|---|---|
+| 700 | GET_USERS | C→S | `GetUsersReq` | `GetUsersResp` | user | 批量获取公开资料，单次最多 100 个 |
+| 701 | UPDATE_PROFILE | C→S | `UpdateProfileReq` | `User` | user | 由配置 `user.allow_client_update_profile` 控制是否允许（事件 230） |
+| 702 | GET_SETTINGS | C→S | 空 | 空 | user | 预留；当前无用户级设置（返回空） |
+| 703 | UPDATE_SETTINGS | C→S | `UpdateSettingsReq` | 空 | user | 预留；当前不生效 |
+| 704 | SET_PUSH_TOKEN | C→S | `SetPushTokenReq` | 空 | user | token 为空表示取消推送 |
+| 705 | GET_UPLOAD_URL | C→S | `GetUploadUrlReq` | `GetUploadUrlResp` | user | 获取对象存储的预签名上传地址 |
+
+### 4.7 管理（8xx）
+
+| cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |
+|---|---|---|---|---|---|---|
+| 800 | ADMIN_DISABLE_USER | C→S | `AdminDisableUserReq` | 空 | admin | 禁用账号，立即断开该用户所有连接（4003） |
+| 801 | ADMIN_ENABLE_USER | C→S | `AdminEnableUserReq` | 空 | admin | 解除禁用 |
+| 802 | ADMIN_KICK_USER | C→S | `AdminKickUserReq` | 空 | admin | 踢下线（可指定端类型），不禁用账号 |
+| 803 | ADMIN_SEND_NOTICE | C→S | `AdminSendNoticeReq` | 空 | admin | 向指定用户的系统通知会话（`system:{uid}`）发送通知 |
+
+> 对所有人删除消息用 203（`scope=ALL`），解散任意群用 512，admin 调用时都不受群角色限制。
+
+### 4.8 自定义信令（9xx）
+
+| cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |
+|---|---|---|---|---|---|---|
+| 900 | CUSTOM_SIGNAL | C→S | `CustomSignalReq` | `CustomSignalResp` | user | 透传给在线用户（事件 303），不存储、不保证送达。为音视频信令等预留 |
+
+### 4.9 预留
+
+| 范围 | 用途 |
+|---|---|
+| 内容审核 | 本期不定义命令。服务端在 SEND_MSG / EDIT_MSG 路径上预留审核接口，被拦截时返回 50xxx 错误码（见 §7） |
+
+---
+
+## 5. 事件
+
+### 5.1 事件结构
+
+```protobuf
+message Event {
+  uint32 type          = 1;  // 事件类型码，见 §5.2
+  string cid           = 2;  // 会话相关事件填写
+  uint64 channel_seq   = 3;  // 会话事件：本事件的 channel_seq；其他为 0
+  uint64 user_seq      = 4;  // 用户事件：本事件的 user_seq；其他为 0
+  uint64 msg_index     = 5;  // 会话事件：本事件发生后会话的消息累计数（用于计算未读）
+  string operator_uid  = 6;  // 操作人
+  int64  created_at    = 7;  // 毫秒时间戳（服务端时间）
+  oneof payload { ... }      // 与 type 对应，见 §5.2「载荷」列
+}
+```
+
+### 5.2 事件类型
+
+**会话事件**（带 `channel_seq`，存储，可通过 301 同步）
+
+| 码 | 名称 | 载荷 | 接收者 | 触发 |
+|---|---|---|---|---|
+| 101 | message.new | `Message` | 会话成员 | 200、REST 代发、803 |
+| 102 | message.edited | `MessageEdited { seq, content, version, edited_at }` | 会话成员 | 201 |
+| 103 | message.recalled | `MessageRecalled { seq }` | 会话成员 | 202 |
+| 104 | message.deleted | `MessageDeleted { repeated seq }` | 会话成员 | 203（scope=ALL） |
+| 110 | channel.created | `GroupInfo` | 群成员 | 510 |
+| 111 | channel.updated | `ChannelUpdated`（只包含有变化的字段：name、avatar、notice、extra、invite_mode、mute_all） | 群成员 | 511、519 |
+| 112 | channel.owner_transferred | `OwnerTransferred { old_owner_uid, new_owner_uid }` | 群成员 | 513 |
+| 113 | channel.dismissed | 空 | 群成员 | 512 |
+| 120 | member.added | `MembersAdded { repeated GroupMember members }` | 群成员（含新成员） | 510、514 |
+| 121 | member.removed | `MembersRemoved { repeated uid, reason: KICKED/QUIT }` | 群成员（含被移除者的在线推送） | 515、516 |
+| 122 | member.updated | `MemberUpdated { uid, role, muted_until }` | 群成员 | 517、518 |
+
+**用户事件**（带 `user_seq`，存储，可通过 300 同步，用于多端同步）
+
+| 码 | 名称 | 载荷 | 接收者 | 触发 |
+|---|---|---|---|---|
+| 201 | conversation.read | `ConversationRead { cid, read_seq, read_msg_index }` | 本人所有设备 | 205 |
+| 202 | conversation.settings | `ConversationSettings { cid, pinned, pinned_at, muted, friend_deleted }` | 本人所有设备 | 500、REST unfriend / refriend |
+| 203 | conversation.cleared | `ConversationCleared { cid, clear_seq }` | 本人所有设备 | 204 |
+| 204 | conversation.left | `ConversationLeft { cid, reason: KICKED/QUIT }` | 被移除者 / 退群者的所有设备 | 515、516 |
+| 205 | message.hidden | `MessageHidden { cid, repeated seq }` | 本人所有设备 | 203（scope=SELF） |
+| 230 | user.profile_updated | `User` | 本人所有设备 | 701、REST |
+
+**瞬时事件**（不存储，只推给在线连接，不保证送达）
+
+| 码 | 名称 | 载荷 | 接收者 | 说明 |
+|---|---|---|---|---|
+| 301 | peer.read | `PeerRead { cid, uid, read_seq }` | 单聊对方 | 对方实时看到「已读」。离线时由 `SYNC_CONVERSATIONS`（cmd 302）返回的 `peer_read_seq` 补齐 |
+| 302 | channel.notify | `ChannelNotify { cid, max_seq }` | 大群（成员数超过 `full_push_threshold`）的在线成员 | 代替逐条推送完整消息；同一个群 200ms 内只发一次，客户端收到后用 `SYNC_CHANNEL_EVENTS`（cmd 301）拉取 |
+| 303 | custom.signal | `CustomSignal { from_uid, cid, payload }` | 目标在线用户 | 900 透传 |
+
+---
+
+## 6. WebSocket 关闭码
+
+| 码 | 含义 | 客户端行为 |
+|---|---|---|
+| 1000 / 1001 | 正常关闭 | 退避重连（登出时不重连） |
+| 1006 | 异常断开（未收到关闭帧） | 退避重连 |
+| 4001 | token 无效或过期 | 调用 TokenProvider 获取新 token 后立即重连；获取失败则进入「需要重新登录」状态 |
+| 4002 | 被同类端的新设备踢下线 | **不重连**，通知上层 |
+| 4003 | 账号被禁用 | **不重连**，通知上层 |
+| 4004 | SDK 版本过低 | **不重连**，提示升级 |
+| 4005 | 同一设备建立了新连接，旧连接被替换 | **不重连** |
+| 4006 | 鉴权超时（5 秒内没有发送 AUTH） | 退避重连 |
+| 4007 | 协议错误（Text 帧、帧过大、无法解析） | 退避重连，并上报日志 |
+| 4010 | 服务端过载 | 按关闭原因中的 `retry_after` 秒等待后重连 |
+| 4011 | 服务端迁移（发版） | 在关闭原因中的 `spread` 秒内随机延迟后重连 |
+
+关闭原因（close reason）为 JSON，例如 `{"retry_after":12}`、`{"spread":60}`，最长 123 字节。
+
+---
+
+## 7. 错误码
+
+`0` 表示成功。客户端 SDK 本地产生的错误码在 1xxx 范围，见 [client-api.md](client-api.md) §1.4。
+
+| 码 | 含义 |
+|---|---|
+| **10xxx 通用** | |
+| 10001 | 服务内部错误 |
+| 10002 | 参数错误 |
+| 10003 | 请求过于频繁 |
+| 10004 | 服务端处理超时 |
+| 10005 | 不支持的命令 |
+| 10006 | 服务繁忙，请稍后重试 |
+| **11xxx 鉴权** | |
+| 11001 | token 无效 |
+| 11002 | token 已过期 |
+| 11003 | 账号已被禁用 |
+| 11004 | SDK 版本过低 |
+| 11005 | 未鉴权（AUTH 之前发送了其他命令） |
+| 11006 | 同类端在线设备数已达上限（配置为拒绝新登录时） |
+| **20xxx 消息** | |
+| 20001 | 消息不存在（或已过期清理） |
+| 20002 | 消息内容非法或超长 |
+| 20003 | 超过撤回时限 |
+| 20004 | 超过编辑时限 |
+| 20005 | 无权操作这条消息 |
+| 20006 | 该类型的消息不允许编辑 |
+| 20007 | 消息已撤回或已删除 |
+| **30xxx 会话与群组** | |
+| 30001 | 会话不存在 |
+| 30002 | 你不是该会话的成员 |
+| 30003 | 群已解散 |
+| 30004 | 群人数已达上限 |
+| 30005 | 你已被禁言 |
+| 30006 | 全员禁言中 |
+| 30007 | 没有群管理权限 |
+| 30008 | 用户已经在群中 |
+| 30009 | 群主不能退群，请先转让群主 |
+| 30010 | 不能对自己执行该操作 |
+| 30011 | 用户不存在 |
+| **40xxx 关系** | |
+| 40012 | 好友关系已解除，无法发送消息（业务服务器删除了好友关系；客户端提示「对方已不是你的好友」） |
+| 40013 | 业务服务器拒绝本次发送（首次发消息回调返回拒绝，或回调返回的其他业务码） |
+| **50xxx 内容审核（预留）** | |
+| 50001 | 内容违规，发送失败（本期不会返回） |
+| **60xxx 权限** | |
+| 60001 | 需要管理员权限 |
+
+---
+
+## 8. 主要数据结构
+
+只列字段，完整定义以 `api/proto/im/v1/*.proto` 为准。时间字段一律为毫秒时间戳（int64）。
+
+### 8.1 连接
+
+**AuthReq**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| token | string | 业务服务器通过 REST 接口签发的 JWT |
+| device_id | string | SDK 首次安装生成的 UUID，持久保存 |
+| platform | enum | 1=iOS 2=Android 3=iPadOS 4=Windows 5=macOS 6=Linux 7=Web |
+| device_name | string | 例如「iPhone 15」，用于被踢通知中显示 |
+| app_version / sdk_version | string | |
+| proto_version | uint32 | 当前为 1 |
+
+**AuthResp**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| uid | string | |
+| server_time | int64 | 用于客户端校准时间 |
+| heartbeat_sec | uint32 | 心跳间隔 |
+| user_seq | uint64 | 当前最大用户事件 seq |
+| config | `ClientConfig` | 客户端需要知道的配置：撤回时限、编辑时限、文本最大长度、各会话类型的 `full_push_threshold` 等 |
+
+**KickNotify**：`reason`（同关闭码）、`by_platform`、`by_device_name`、`at`。
+
+### 8.2 消息
+
+**Message**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| cid | string | 会话 ID |
+| seq | uint64 | 会话内序号（channel_seq），会话内唯一、连续 |
+| msg_id | uint64 | 全局唯一 ID（Snowflake） |
+| client_msg_id | string | 客户端生成（UUID v7），幂等键 |
+| sender_uid | string | |
+| type | uint32 | 消息类型，见下表 |
+| content | bytes | 对应类型的 protobuf，见下表 |
+| status | enum | 1=正常 2=已撤回 3=已删除（撤回和删除后 content 为空） |
+| version | uint32 | 编辑次数，0 表示未编辑 |
+| edited_at | int64 | |
+| msg_index | uint64 | 该消息的未读计数值 = 发送时的 `channels.msg_count` |
+| created_at | int64 | 服务端时间 |
+
+**消息类型与内容**
+
+| type | 名称 | 内容字段 | 可编辑 |
+|---|---|---|---|
+| 1 | 文本 | `text`（≤ 5000 字符，可配置） | ✓ |
+| 2 | 图片 | `url, thumb_url, width, height, size, format` | ✗ |
+| 3 | 语音 | `url, duration_ms, size, format` | ✗ |
+| 4 | 视频 | `url, cover_url, duration_ms, width, height, size` | ✗ |
+| 5 | 文件 | `url, name, size, mime` | ✗ |
+| 6 | 命令消息 | `text`（≤ 500 字符）, `data`（bytes，业务扩展，SDK 只透传） | ✗ |
+| 100 | 自定义 | `custom_type`（业务自定义的子类型字符串）, `data`（bytes，SDK 只透传） | ✓（可配置） |
+| 1000 | 系统通知 | `title, text, data`（只能由 admin 或 REST 发送） | ✗ |
+
+所有内容都带 `extra`（bytes），业务扩展用，SDK 只透传。客户端遇到不认识的 type，显示「当前版本不支持此消息」，不能丢弃，也不能崩溃。
+
+群内的成员变化、改名等提示（「A 邀请 B 加入群聊」）**不是消息**，由客户端根据会话事件 110~122 生成，不计入未读。
+
+### 8.3 会话
+
+**Conversation**（302、303 返回）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| cid | string | |
+| type | enum | 1=单聊 2=群聊 4=系统通知（3 预留：聊天室） |
+| name / avatar | string | 群聊为群资料；单聊为空，客户端用对方的用户资料展示 |
+| peer_uid | string | 单聊对方 uid |
+| status | enum | 1=正常 2=已解散 |
+| owner_uid / member_count / mute_all / invite_mode / notice | | 群聊字段 |
+| max_seq | uint64 | 会话当前最大 seq |
+| start_seq | uint64 | **本人可见的最小 seq** = max(保留期清理后的 min_seq, 入群时的 joined_seq, clear_seq + 1) |
+| msg_count | uint64 | 消息累计数 |
+| read_seq / read_msg_index | uint64 | 本人已读位置 |
+| unread_count | uint32 | = msg_count − read_msg_index（服务端计算后返回，方便使用） |
+| peer_read_seq | uint64 | 单聊：对方已读到的 seq |
+| clear_seq | uint64 | |
+| friend_deleted | bool | 单聊：好友关系已被业务服务器解除（见 [friend.md](friend.md) §3）。为 true 时双方都不能发送消息 |
+| pinned / pinned_at / muted | | 本人的会话设置 |
+| my_role / my_muted_until | | 本人在群里的角色和禁言到期时间 |
+| last_msg | `Message` | 最后一条消息（seq 小于 start_seq 时为空） |
+| last_msg_at | int64 | 用于排序 |
+| extra | bytes | 群扩展字段 |
+
+### 8.4 群组
+
+**GroupInfo**：`cid, name, avatar, notice, owner_uid, member_count, max_members, mute_all, invite_mode(1=所有成员 2=仅群主和群管理员), status, extra, created_at`
+
+**GroupMember**：`uid, role(1=成员 2=群管理员 3=群主), muted_until, inviter_uid, joined_at`
+
+### 8.5 用户
+
+**User**：`uid, nickname, avatar, extra, updated_at`（对外只返回公开资料）
+
+### 8.6 同步请求与响应
+
+| 结构 | 字段 |
+|---|---|
+| `SyncUserEventsReq` | `since_seq`（不含）, `limit`（≤ 500） |
+| `SyncUserEventsResp` | `events[]`, `max_seq`, `has_more`, `truncated`（判定条件 `min_seq > since_seq + 1`）, `min_seq` |
+| `SyncChannelEventsReq` | `cid`, `after_seq`（不含）, `limit`（≤ 500） |
+| `SyncChannelEventsResp` | `events[]`, `max_seq`, `has_more`, `truncated`（判定条件 `start_seq > after_seq + 1`）, `start_seq` |
+| `SyncConversationsReq` | `since_ts`（0=全量）, `cursor`, `limit`（≤ 200） |
+| `SyncConversationsResp` | `conversations[]`, `next_cursor`, `sync_ts`（下次增量同步时作为 since_ts） |
+| `GetMessagesReq` | `cid`, `anchor_seq`, `direction`（BEFORE / AFTER）, `limit`（≤ 100） |
+| `GetMessagesResp` | `messages[]`, `has_more`, `start_seq` |
+| `SendMsgResp` | `cid`, `seq`, `msg_id`, `created_at`, `client_msg_id`（回显，便于客户端匹配） |
+| `GetReadReceiptReq` | `cid`, `seq` |
+| `GetReadReceiptResp` | `read_count`, `unread_count`, `read_uids[]`（超过配置阈值时为空，只返回人数） |
+
+---
+
+## 9. 同步规则（客户端必须遵守）
+
+1. **事件按 `(cid, channel_seq)` 或 `user_seq` 幂等应用**：已经应用过的 seq 直接丢弃。实时推送和同步结果谁先到都没关系。
+2. **seq 连续，无跳号**：channel_seq 和 user_seq 由数据库事务分配，严格连续。收到的 seq 大于「本地已连续应用的 seq + 1」时，就是空洞，用 `SYNC_CHANNEL_EVENTS`（301）/ `SYNC_USER_EVENTS`（300）补齐。**本地游标初始值必须对齐可见起点**：新会话 `synced_seq = start_seq − 1`，否则首条事件会被误判为空洞。
+3. **truncated**：服务端判定条件是 `min_seq > since_seq + 1`（用户事件）或 `start_seq > after_seq + 1`（会话事件）。**不能用 `min_seq > since_seq`**，否则新用户（since_seq=0、min_seq=1）会被误判为截断。触发时返回 `truncated=true`。这时：
+   - 用户事件被截断 → 全量重新拉取会话（302，since_ts=0）
+   - 会话事件被截断 → 从 `start_seq` 开始，不再把之前的区间当作空洞
+4. **大空洞**：单个会话的空洞超过 200 条时，不补中间部分，用 304 拉取最新一页，并在本地记录「此处有更早的消息」。用户向上翻时再按需加载。
+5. **会话增量**：302 使用服务端返回的 `sync_ts`，服务端内部会多回看 5 分钟，所以可能返回重复的会话，客户端覆盖更新即可。
+6. **恢复顺序**：鉴权 → 300 → 302 → 301（当前打开的会话优先，其余按会话列表顺序，最多同时 5 个请求）。
+
+---
+
+## 10. 默认限流
+
+| 维度 | 默认值 | 超出时 |
+|---|---|---|
+| 单连接所有帧 | 50 帧/秒 | 10003；持续超出则断开 |
+| 单用户发送消息 | 20 条/秒 | 10003 |
+| 单网关新握手 | 按压测结果配置（初定 2000/秒） | 关闭码 4010 |
+| 同步类请求 | 单连接 10 个并发 | 10006 |
+
+全部可以在配置文件中调整。
+
+---
+
+## 11. 服务端 REST API（供业务服务器调用）
+
+- 地址前缀：`https://{host}/api/v1`
+- 鉴权：请求头 `X-Api-Key`、`X-Timestamp`、`X-Signature = HMAC-SHA256(secret, method + path + timestamp + body)`；时间戳偏差超过 5 分钟拒绝
+- 响应：`{"code": 0, "msg": "", "data": {...}}`，错误码与 §7 相同
+
+### 11.1 接口清单
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/users/import` | 批量导入或更新用户（单次 ≤ 100） |
+| GET | `/users/{uid}` | 查询用户 |
+| PUT | `/users/{uid}` | 更新资料 |
+| POST | `/users/{uid}/token` | 签发 token（可指定有效期） |
+| POST | `/users/{uid}/disable` / `/enable` | 禁用 / 解除禁用 |
+| POST | `/users/{uid}/kick` | 踢下线 |
+| POST | `/users/{uid}/revoke-tokens` | 使所有旧 token 失效（token_version + 1） |
+| POST | `/messages` | 以任意用户身份发送消息（单聊或群聊） |
+| POST | `/messages/recall` | 撤回 |
+| POST | `/messages/delete` | 对所有人删除 |
+| GET | `/conversations/{cid}` | 查询单个会话摘要（含 `friend_deleted`），供业务服务器对账 |
+| GET | `/conversations/{cid}/messages` | 查询会话消息（分页） |
+| POST | `/conversations` | 预创建单聊会话（如加好友后；幂等，已存在则返回现有会话） |
+| POST | `/conversations/{cid}/unfriend` | 业务服务器删除好友后通知 IM：标记该单聊为「好友关系已解除」，双方后续发消息被拦截（返回 40012） |
+| POST | `/conversations/{cid}/refriend` | 业务服务器重新确认好友关系：解除拦截 |
+| POST | `/notices` | 发送系统通知 |
+| POST | `/groups` | 建群 |
+| PUT / DELETE | `/groups/{cid}` | 修改 / 解散 |
+| POST / DELETE | `/groups/{cid}/members` | 添加 / 移除成员 |
+| GET | `/groups/{cid}/members` | 成员列表 |
+
+### 11.2 Webhook（IM → 业务服务器）
+
+服务端推送给业务服务器，带签名，失败指数退避重试。事件列表：
+`message.new`、`message.recalled`、`message.deleted`、`group.created`、`group.dismissed`、`member.added`、`member.removed`。可以在配置中按事件订阅。
+
+### 11.3 首次发消息回调（IM → 业务服务器）
+
+`SEND_MSG` 的目标单聊会话不存在时（双方从未有过会话），IM 需要业务服务器决定是否允许创建。由配置 `single_chat.callback_on_first_message` 控制，默认 `false`；开启时必须同时配置 `single_chat.callback_url` 和 `single_chat.callback_secret`，否则服务启动失败。
+
+**请求**
+
+```
+POST {single_chat.callback_url}
+Content-Type: application/json
+X-Im-Signature: HMAC-SHA256(secret, timestamp + body)
+X-Im-Timestamp: 1700000000
+
+{
+  "from_uid": "u1001",
+  "to_uid": "u1002",
+  "cid": "s:u1001:u1002",
+  "client_msg_id": "...",
+  "msg_type": 1,
+  "request_id": "..."      // IM 生成，用于排查
+}
+```
+
+**响应（5 秒超时）**
+
+```json
+{ "allow": true }                       // 允许创建会话
+{ "allow": false, "code": 40013, "msg": "不是好友" }   // 拒绝，IM 原样把 code 返回给客户端
+```
+
+| 情况 | IM 行为 |
+|---|---|
+| `allow=true` | 创建 `channels` 行和双方 `user_conversations`（`friend_deleted=0`），正常发送消息 |
+| `allow=false` | 不创建任何数据，返回业务服务器给的 code（默认 40013） |
+| 超时 / 网络错误 / 5xx | 按配置 `single_chat.callback_fail_open` 处理：`true` 放行（创建会话），`false` 拒绝（返回 10004）。默认 `false`，避免在业务未知时产生会话 |
+| 回调结果缓存 | 同一对用户 60 秒内只回调一次（无论允许还是拒绝），避免高频重试打爆业务服务器 |
+
+**首次发消息的完整判定顺序**
+
+```
+SEND_MSG
+ ├─ cid 不是单聊？ → 走群聊校验
+ ├─ channels 中已有该 cid？
+ │    ├─ 有 → 检查 user_conversations.friend_deleted
+ │    │        ├─ 0 → 正常发送
+ │    │        └─ 1 → 返回 40012
+ │    └─ 无 → 首次发消息判定（本节的回调）
+ │             ├─ callback_on_first_message = false → 直接创建并发送
+ │             └─ true → 回调业务服务器
+ │                       ├─ allow → 创建并发送
+ │                       └─ deny  → 返回业务给的 code
+ └─ 发送事务（分配 seq、写事件、写消息）
+```
+
+---
+
+## 12. 版本兼容
+
+1. proto 只追加字段，不删除、不修改编号（CI 中由 `buf breaking` 检查）。
+2. 新增命令或事件时，老客户端收到不认识的事件类型直接忽略，收到不认识的消息类型显示占位。
+3. 不兼容的改动才提升 `proto_version`。服务端至少同时支持当前版本和上一个版本。
+4. 新增错误码时，老客户端按「未知错误」处理。

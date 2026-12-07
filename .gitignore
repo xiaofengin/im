@@ -1,0 +1,66 @@
+# ---------- 构建产物 ----------
+/bin/
+/dist/
+/build/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+profile.*
+
+# ---------- Go ----------
+vendor/
+
+# ---------- SDK 产物 ----------
+*.xcframework
+*.aar
+*.framework
+sdk/ios/build/
+sdk/android/.gradle/
+sdk/android/build/
+sdk/android/local.properties
+sdk/flutter/.dart_tool/
+sdk/flutter/build/
+sdk/flutter/.packages
+sdk/flutter/pubspec.lock
+*.iml
+.gradle/
+
+# ---------- 本地配置与密钥 ----------
+*.local.json
+*.local.yaml
+*.local.yml
+config.local.*
+.env
+.env.*
+!.env.example
+deploy/**/secrets/
+deploy/**/keys/
+deploy/**/certs/
+deploy/**/*.pem
+deploy/**/*.p12
+deploy/**/*.keystore
+
+# ---------- 本地运行数据 ----------
+/tmp/
+data/
+logs/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.log
+
+# ---------- 编辑器与系统 ----------
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# ---------- 工具缓存 ----------
+.codex/
+.claude/settings.local.json
+buf.lock.local

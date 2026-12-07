@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package im.common.v1;
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/common/v1;commonv1";
+
+// 通用分页请求参数。
+//
+// P0 阶段只放最少的结构，用于验证 buf 配置与目录约定。
+// P1-1 会在此基础上补全错误码、关闭码、时间与扩展字段。
+message Pagination {
+  // 游标，空表示第一页。
+  string cursor = 1;
+  // 每页数量上限。
+  uint32 limit = 2;
+}
+
+// 空响应体，用于无返回值的命令。
+message Empty {}

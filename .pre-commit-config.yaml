@@ -1,0 +1,31 @@
+# 本地 pre-commit 检查。安装：pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: gofmt
+        name: gofmt
+        entry: bash -c 'cd server && out=$(gofmt -l ./cmd ./internal ./pkg); if [ -n "$out" ]; then echo "以下文件未格式化："; echo "$out"; exit 1; fi'
+        language: system
+        pass_filenames: false
+        files: '\.go$'
+
+      - id: go-vet
+        name: go vet
+        entry: bash -c 'cd server && go vet ./...'
+        language: system
+        pass_filenames: false
+        files: '\.go$'
+
+      - id: golangci-lint
+        name: golangci-lint
+        entry: bash -c 'cd server && golangci-lint run ./...'
+        language: system
+        pass_filenames: false
+        files: '\.go$'
+
+      - id: buf-lint
+        name: buf lint
+        entry: bash -c 'cd api/proto && buf lint'
+        language: system
+        pass_filenames: false
+        files: '\.proto$|buf\.(yaml|gen\.yaml)$'

@@ -1,0 +1,16 @@
+version: v2
+
+# 代码生成。P0 只登记目录约定；P1-2 会补齐 Go / Swift / Kotlin / Dart 的插件与输出路径。
+#
+# 需要本地安装：
+#   go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+#   go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+plugins:
+  - local: protoc-gen-go
+    out: ../../server/gen/proto
+    opt:
+      - paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: ../../server/gen/proto
+    opt:
+      - paths=source_relative

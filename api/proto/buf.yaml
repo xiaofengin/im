@@ -1,0 +1,18 @@
+version: v2
+
+# proto 源码根目录。所有 proto 位于 im/<domain>/v1/ 下。
+modules:
+  - path: .
+
+lint:
+  use:
+    - STANDARD
+  except:
+    # 允许枚举值为 0 时省略后缀说明（例如 ERROR_CODE_UNSPECIFIED 之外的情况）。
+    - ENUM_VALUE_PREFIX
+  ignore:
+    - im/internal
+
+breaking:
+  use:
+    - FILE

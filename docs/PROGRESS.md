@@ -1,0 +1,38 @@
+# 进度
+
+> 状态取值：未开始 / 进行中 / 待审核 / 完成
+> 每完成一个任务更新本表；提交信息带任务编号（见 PLAN §15）。
+
+## P0 工程基建
+
+| 编号 | 任务 | 状态 | 提交 | 备注 |
+|---|---|---|---|---|
+| P0-1 | 初始化 monorepo：目录结构、go.mod、.gitignore、README | 完成 | | 模块路径暂定 `github.com/xiaofeng/im/{server,sdk/core}` |
+| P0-2 | Makefile 与脚本 | 完成 | | `make help` 列出全部目标；dev-up/build/test/lint 可用 |
+| P0-3 | docker-compose 本地环境 | 完成 | | MySQL 8.4 / Redis 7.4 / Kafka 3.9(KRaft) / etcd 3.5 / MinIO / Prometheus / Grafana / Jaeger |
+| P0-4 | golangci-lint、buf、pre-commit 配置 | 完成 | | golangci v2 格式；buf v2；pre-commit 见 `.pre-commit-config.yaml` |
+| P0-5 | CI 流水线 | 完成 | | GitHub Actions：lint / test / build |
+| P0-6 | ADR 模板 + PROGRESS | 完成 | | 见 docs/adr/ |
+| P0-7 | imserver 单二进制骨架（--roles、生命周期、优雅退出） | 完成 | | 六个角色为空壳，按 P2/P3/P9/P10/P12 替换 |
+
+### P0 验收
+
+- [x] `make build` 生成 `bin/imserver`
+- [x] `imserver --roles=all` 启动 6 个角色，SIGTERM 后按相反顺序优雅退出
+- [x] `imserver --roles=foo` 返回明确错误
+- [x] `go test -race ./...` 通过
+- [x] 新成员 clone 后 30 分钟内跑通：`make dev-up && make build && make run`
+
+## P1 协议与公共库
+
+| 编号 | 任务 | 状态 | 提交 | 备注 |
+|---|---|---|---|---|
+| P1-1 | proto 全部定义 | 未开始 | | |
+| P1-2 | 代码生成（Go/Swift/Kotlin/Dart） | 未开始 | | |
+| P1-3 | pkg/errs | 未开始 | | |
+| P1-4 | pkg/snowflake | 未开始 | | |
+| P1-5 | pkg/logx、metrics、tracing、config（koanf 热加载） | 未开始 | | 当前 config 为 JSON 占位实现，P1-5 替换 |
+| P1-6 | pkg/timewheel、shardmap、ratelimit | 未开始 | | |
+| P1-7 | internal/auth（JWT） | 未开始 | | |
+| P1-8 | 迁移脚本与 sqlc | 未开始 | | |
+| P1-9 | docs/design/protocol.md 定稿 | 完成 | | 已在设计阶段完成，实现中如有变更同步更新 |

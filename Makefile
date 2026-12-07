@@ -1,0 +1,161 @@
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+ROOT        := $(shell pwd)
+SERVER_DIR  := $(ROOT)/server
+SDK_DIR     := $(ROOT)/sdk/core
+BIN_DIR     := $(ROOT)/bin
+COMPOSE     := docker compose -f $(ROOT)/deploy/dev/docker-compose.yml
+
+VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+BUILD_TIME  ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS     := -s -w \
+	-X github.com/xiaofeng/im/server/pkg/version.Version=$(VERSION) \
+	-X github.com/xiaofeng/im/server/pkg/version.Commit=$(COMMIT) \
+	-X github.com/xiaofeng/im/server/pkg/version.BuildTime=$(BUILD_TIME)
+
+# 本地环境依赖的容器
+DEV_SERVICES := mysql redis kafka etcd minio prometheus grafana jaeger
+
+.PHONY: help
+help: ## 显示全部可用目标
+	@echo "IM 服务端构建命令："
+	@echo ""
+	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) \
+		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
+	@echo ""
+	@echo "版本: $(VERSION) 提交: $(COMMIT)"
+
+# ---------- 本地环境 ----------
+
+.PHONY: dev-up
+dev-up: ## 启动本地依赖（MySQL/Redis/Kafka/etcd/MinIO/Prometheus/Grafana/Jaeger）
+	$(COMPOSE) up -d --wait
+
+.PHONY: dev-down
+dev-down: ## 停止本地依赖
+	$(COMPOSE) down
+
+.PHONY: dev-clean
+dev-clean: ## 停止本地依赖并删除数据卷（危险）
+	$(COMPOSE) down -v
+
+.PHONY: dev-logs
+dev-logs: ## 跟踪本地依赖日志
+	$(COMPOSE) logs -f --tail=100
+
+.PHONY: dev-ps
+dev-ps: ## 查看本地依赖状态
+	$(COMPOSE) ps
+
+# ---------- 构建与测试 ----------
+
+.PHONY: build
+build: ## 编译 imserver 到 bin/
+	@mkdir -p $(BIN_DIR)
+	cd $(SERVER_DIR) && CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/imserver ./cmd/imserver
+	@echo "已生成 $(BIN_DIR)/imserver"
+
+.PHONY: run
+run: build ## 单机形态运行（全部角色）
+	$(BIN_DIR)/imserver --config=$(SERVER_DIR)/configs/config.example.json --roles=all
+
+.PHONY: test
+test: ## 单元测试（含 -race）
+	cd $(SERVER_DIR) && go test -race -count=1 ./...
+
+.PHONY: test-integration
+test-integration: ## 集成测试（需要先 make dev-up）
+	cd $(SERVER_DIR) && IM_TEST_INTEGRATION=1 go test -race -count=1 -tags=integration ./test/integration/...
+
+.PHONY: cover
+cover: ## 生成覆盖率报告
+	cd $(SERVER_DIR) && go test -race -coverprofile=$(BIN_DIR)/coverage.out ./... && go tool cover -func=$(BIN_DIR)/coverage.out | tail -1
+
+.PHONY: lint
+lint: ## 静态检查（golangci-lint）
+	cd $(SERVER_DIR) && golangci-lint run ./...
+
+.PHONY: vet
+vet: ## go vet
+	cd $(SERVER_DIR) && go vet ./...
+
+.PHONY: fmt
+fmt: ## 格式化代码
+	cd $(SERVER_DIR) && gofmt -w ./cmd ./internal ./pkg
+	cd $(SDK_DIR) && gofmt -w .
+
+.PHONY: tidy
+tidy: ## 整理依赖（server 与 sdk/core）
+	cd $(SERVER_DIR) && go mod tidy
+	cd $(SDK_DIR) && go mod tidy
+
+.PHONY: clean
+clean: ## 清理构建产物
+	rm -rf $(BIN_DIR) $(ROOT)/dist
+
+# ---------- 协议与数据 ----------
+
+.PHONY: proto
+proto: ## proto 检查与代码生成（P1-2 接入生成）
+	cd $(ROOT)/api/proto && buf lint
+	@if compgen -G "$(ROOT)/api/proto/im/*/v1/*.proto" > /dev/null; then \
+		cd $(ROOT)/api/proto && buf generate; \
+	else \
+		echo "跳过生成：尚无 .proto 文件（P1-1 编写）"; \
+	fi
+
+.PHONY: proto-breaking
+proto-breaking: ## 检查 proto 是否有破坏性变更（对比 main 分支）
+	cd $(ROOT)/api/proto && buf breaking --against '../../.git#branch=main'
+
+.PHONY: sqlc
+sqlc: ## 生成数据访问代码（P1-8 接入）
+	@echo "sqlc 尚未接入：P1-8 编写查询定义后启用"
+	@command -v sqlc >/dev/null && cd $(SERVER_DIR) && sqlc generate || true
+
+.PHONY: migrate-up
+migrate-up: ## 执行数据库迁移（P1-8 接入）
+	@echo "migrate 尚未接入：P1-8 编写迁移脚本后启用"
+
+# ---------- SDK ----------
+
+.PHONY: sdk-ios
+sdk-ios: ## 编译 iOS .xcframework（P11）
+	@echo "待 P11 实现：gomobile bind -target=ios"
+
+.PHONY: sdk-android
+sdk-android: ## 编译 Android .aar（P11）
+	@echo "待 P11 实现：gomobile bind -target=android"
+
+.PHONY: sdk-flutter
+sdk-flutter: ## 生成 Flutter 插件（P11）
+	@echo "待 P11 实现：pigeon 代码生成与插件打包"
+
+# ---------- 部署与压测 ----------
+
+.PHONY: deploy-single
+deploy-single: build ## 构建单机部署包（P13-8）
+	@mkdir -p $(ROOT)/dist/single
+	@cp $(BIN_DIR)/imserver $(ROOT)/dist/single/
+	@cp $(ROOT)/deploy/single/docker-compose.yml $(ROOT)/dist/single/
+	@cp -R $(ROOT)/deploy/single/nginx $(ROOT)/dist/single/ 2>/dev/null || true
+	@echo "单机部署包已输出到 $(ROOT)/dist/single"
+
+.PHONY: helm-package
+helm-package: ## 打包 Helm Chart（P13-8）
+	@echo "待 P13-8 实现：helm package deploy/helm/im"
+
+.PHONY: stress
+stress: ## 运行压测客户端（P13-1）
+	@echo "待 P13-1 实现：cd tools/stress && go run ."
+
+# ---------- 辅助 ----------
+
+.PHONY: keys-dev
+keys-dev: ## 生成开发用 JWT 密钥对（ES256）
+	@bash $(ROOT)/scripts/gen-dev-keys.sh
+
+.PHONY: ci
+ci: lint test proto ## 本地执行 CI 全部检查
