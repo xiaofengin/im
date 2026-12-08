@@ -38,8 +38,10 @@ docs/          设计文档、ADR、进度
 ## 快速开始
 
 ```bash
-# 1. 启动本地依赖（MySQL、Redis、Kafka、etcd、MinIO、Prometheus、Grafana、Jaeger）
+# 1. 启动本地依赖（MySQL、Redis、Kafka、etcd、MinIO）
 make dev-up
+# 需要监控时加 Prometheus / Grafana / Jaeger：
+make dev-up-obs
 
 # 2. 编译服务端
 make build

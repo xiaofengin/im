@@ -15,8 +15,9 @@ LDFLAGS     := -s -w \
 	-X github.com/xiaofeng/im/server/pkg/version.Commit=$(COMMIT) \
 	-X github.com/xiaofeng/im/server/pkg/version.BuildTime=$(BUILD_TIME)
 
-# 本地环境依赖的容器
-DEV_SERVICES := mysql redis kafka etcd minio prometheus grafana jaeger
+# 本地环境依赖的容器。默认启动业务必需依赖；observability 组的
+# Prometheus / Grafana / Jaeger 用 --profile observability 额外拉起。
+DEV_SERVICES := mysql redis kafka etcd minio
 
 .PHONY: help
 help: ## 显示全部可用目标
@@ -30,8 +31,12 @@ help: ## 显示全部可用目标
 # ---------- 本地环境 ----------
 
 .PHONY: dev-up
-dev-up: ## 启动本地依赖（MySQL/Redis/Kafka/etcd/MinIO/Prometheus/Grafana/Jaeger）
-	$(COMPOSE) up -d --wait
+dev-up: ## 启动本地依赖（MySQL/Redis/Kafka/etcd/MinIO）
+	$(COMPOSE) up -d --wait $(DEV_SERVICES)
+
+.PHONY: dev-up-obs
+dev-up-obs: dev-up ## 启动全部依赖，含 Prometheus/Grafana/Jaeger
+	$(COMPOSE) up -d --wait --profile observability
 
 .PHONY: dev-down
 dev-down: ## 停止本地依赖
