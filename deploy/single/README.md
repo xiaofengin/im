@@ -32,4 +32,5 @@ docker compose up -d
 
 - 单机形态**没有高可用**：进程崩溃或机器故障期间服务不可用。
 - 数据都在本地 Docker 卷里，需要自行配置定期备份（P13-8）。
-- 依赖全部挤在一台机器上，容量上限见 PLAN §1.3，实测数据在 P13-11 补充。
+- 依赖全部挤在一台机器上。compose 里的内存参数（MySQL buffer pool 4G、Redis 1G、Kafka 默认 1G 堆）按 8C16G 机器调的；机器更小请先调低，容量上限见 PLAN §1.3，实测数据在 P13-11 补充。
+- 备份优先级：mysql-data > minio-data > 其他（Kafka/Redis/etcd 数据均可重建）。
