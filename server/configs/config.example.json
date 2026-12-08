@@ -41,6 +41,10 @@
     "public_key": "deploy/dev/keys/jwt_public.pem",
     "access_ttl": "24h"
   },
+  "snowflake": {
+    "node_id": -1,
+    "etcd_lease_ttl": "30s"
+  },
   "retention": {
     "single": { "days": 365, "max_messages": 10000 },
     "group": { "days": 365, "max_messages": 50000 },

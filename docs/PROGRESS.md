@@ -29,8 +29,8 @@
 |---|---|---|---|---|
 | P1-1 | proto 全部定义 | 完成 | | 14 个 proto 文件，`buf lint` 通过；契约测试锁定命令号/事件码/错误码/关闭码与废弃区间 |
 | P1-2 | 代码生成（Go/Swift/Kotlin/Dart） | 进行中 | | Go 已接入（`buf generate` → `server/gen/proto`）；Swift/Kotlin/Dart 待 P11 |
-| P1-3 | pkg/errs | 未开始 | | |
-| P1-4 | pkg/snowflake | 未开始 | | |
+| P1-3 | pkg/errs | 完成 | | 哨兵错误 + `errors.Is` 按码匹配；gRPC status details 透传业务码；REST 的 HTTP 状态映射（已同步 protocol.md §11）；`Message()` 只含安全文案，内部原因只进日志。覆盖率 96.9% |
+| P1-4 | pkg/snowflake | 完成 | | 41/10/12 位；回拨 ≤5ms 等待追上、超过拒绝发号；序号用尽借下一毫秒。`pkg/snowflake/etcdnode` 用 etcd 租约分配 0–1023 节点号，租约丢失关闭 `Lost()` 要求调用方停止发号。覆盖率 92.7% / 95.2% |
 | P1-5 | pkg/logx、metrics、tracing、config（koanf 热加载） | 未开始 | | 当前 config 为 JSON 占位实现，P1-5 替换 |
 | P1-6 | pkg/timewheel、shardmap、ratelimit | 未开始 | | |
 | P1-7 | internal/auth（JWT） | 未开始 | | |

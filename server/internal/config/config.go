@@ -56,6 +56,8 @@ type Config struct {
 	Kafka  KafkaConfig  `json:"kafka"`
 	Etcd   EtcdConfig   `json:"etcd"`
 	JWT    JWTConfig    `json:"jwt"`
+	// Snowflake 是 ID 生成器配置。
+	Snowflake SnowflakeConfig `json:"snowflake"`
 
 	// Retention 是数据保留策略（见 docs/design/database.md §5）。
 	Retention RetentionConfig `json:"retention"`
@@ -117,6 +119,15 @@ type JWTConfig struct {
 	PrivateKey string   `json:"private_key"` // PEM 文件路径（ES256）
 	PublicKey  string   `json:"public_key"`  // PEM 文件路径
 	AccessTTL  Duration `json:"access_ttl"`
+}
+
+// SnowflakeConfig 是 ID 生成器配置。
+type SnowflakeConfig struct {
+	// NodeID 是节点号，取值 0–1023。
+	// -1 表示启动时从 etcd 租约自动分配（多实例部署必须用这个）。
+	NodeID int64 `json:"node_id"`
+	// EtcdLeaseTTL 是节点号租约时长；实例与 etcd 失联超过这个时长就会失去节点号。
+	EtcdLeaseTTL Duration `json:"etcd_lease_ttl"`
 }
 
 // RetentionConfig 是数据保留策略。
@@ -181,6 +192,10 @@ func Default() *Config {
 		JWT: JWTConfig{
 			Issuer:    "im",
 			AccessTTL: Duration(24 * time.Hour),
+		},
+		Snowflake: SnowflakeConfig{
+			NodeID:       -1,
+			EtcdLeaseTTL: Duration(30 * time.Second),
 		},
 		Retention: RetentionConfig{
 			Single:         RetentionRule{Days: 365, MaxMessages: 10000},
@@ -305,6 +320,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Server.RoleStopTimeout <= 0 {
 		errs = append(errs, "server.role_stop_timeout 必须大于 0")
+	}
+	if c.Snowflake.NodeID < -1 || c.Snowflake.NodeID > 1023 {
+		errs = append(errs, fmt.Sprintf("snowflake.node_id 必须在 -1（etcd 自动分配）或 0–1023 之间，实际 %d", c.Snowflake.NodeID))
+	}
+	if c.Snowflake.EtcdLeaseTTL <= 0 {
+		errs = append(errs, "snowflake.etcd_lease_ttl 必须大于 0")
 	}
 
 	if len(errs) > 0 {

@@ -32,7 +32,6 @@ func TestLoadFileOverridesDefaults(t *testing.T) {
 	  "server": {"name": "test-im", "shutdown_timeout": "10s"},
 	  "mysql": {"dsn": "u:p@tcp(127.0.0.1:3306)/im"},
 	  "jwt": {"private_key": "a.pem", "public_key": "b.pem"},
-	  "single_chat": {"callback_on_first_message": false},
 	  "retention": {"single": {"days": 30, "max_messages": 100}}
 	}`
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -114,5 +113,44 @@ func TestDurationRoundTrip(t *testing.T) {
 	}
 	if d.Std() != 1500*time.Millisecond {
 		t.Fatalf("数字应按纳秒解释, got %v", d.Std())
+	}
+}
+
+func TestSnowflakeConfigValidation(t *testing.T) {
+	base := func() *Config {
+		cfg := Default()
+		cfg.MySQL.DSN = "u:p@tcp(127.0.0.1:3306)/im"
+		cfg.JWT.PrivateKey = "a.pem"
+		cfg.JWT.PublicKey = "b.pem"
+		return cfg
+	}
+
+	if got := Default().Snowflake.NodeID; got != -1 {
+		t.Errorf("默认 node_id = %d, want -1（从 etcd 自动分配）", got)
+	}
+
+	cases := []struct {
+		name    string
+		nodeID  int64
+		ttl     Duration
+		wantErr bool
+	}{
+		{"自动分配", -1, Duration(30 * time.Second), false},
+		{"固定节点号下界", 0, Duration(30 * time.Second), false},
+		{"固定节点号上界", 1023, Duration(30 * time.Second), false},
+		{"节点号过小", -2, Duration(30 * time.Second), true},
+		{"节点号过大", 1024, Duration(30 * time.Second), true},
+		{"租约为零", 1, 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base()
+			cfg.Snowflake.NodeID = tc.nodeID
+			cfg.Snowflake.EtcdLeaseTTL = tc.ttl
+			err := cfg.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() err = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
 	}
 }
