@@ -1,0 +1,90 @@
+syntax = "proto3";
+
+package im.sync.v1;
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/sync/v1;syncv1";
+
+import "im/channel/v1/channel.proto";
+import "im/event/v1/event.proto";
+import "im/message/v1/message.proto";
+
+// ========== SYNC_USER_EVENTS (cmd 300) ==========
+
+// 按 user_seq 拉取用户事件（多端同步）。
+// 截断判定：服务端 min_seq > since_seq + 1 时 truncated=true
+// （不能用 since_seq < min_seq：新用户 since_seq=0、min_seq=1 会误判）。
+message SyncUserEventsReq {
+  uint64 since_seq = 1;  // 不含
+  uint32 limit = 2;      // ≤ 500
+}
+
+message SyncUserEventsResp {
+  repeated .im.event.v1.Event events = 1;
+  uint64 max_seq = 2;
+  bool has_more = 3;
+  bool truncated = 4;
+  uint64 min_seq = 5;
+}
+
+// ========== SYNC_CHANNEL_EVENTS (cmd 301) ==========
+
+// 按 channel_seq 拉取会话事件。
+// 只返回 [max(after_seq+1, start_seq), end_seq] 区间：
+//   start_seq = max(min_seq, joined_seq, clear_seq + 1)
+//   end_seq   = left_seq > 0 ? left_seq : channels.max_seq（本人可见终点）
+// 已退出的成员返回空列表（退出由 SYNC_USER_EVENTS 的 conversation.left 告知）。
+// 隐藏消息（仅自己删除）不在此过滤，由事件 205 同步、客户端本地隐藏，
+// 否则会破坏 seq 连续性，被客户端误判为空洞。
+message SyncChannelEventsReq {
+  string cid = 1;
+  uint64 after_seq = 2;  // 不含
+  uint32 limit = 3;      // ≤ 500
+}
+
+message SyncChannelEventsResp {
+  repeated .im.event.v1.Event events = 1;
+  uint64 max_seq = 2;
+  bool has_more = 3;
+  bool truncated = 4;   // 判定：start_seq > after_seq + 1
+  uint64 start_seq = 5; // 本人可见起点
+}
+
+// ========== SYNC_CONVERSATIONS (cmd 302) ==========
+
+// 增量拉取有变化的会话（服务端只返回 left_seq = 0 的会话）。
+// since_ts 用上次返回的 sync_ts；服务端回看 5 分钟，可能返回重复会话，
+// 客户端覆盖更新即可。sync_ts 在整轮分页前取快照，保持不变。
+message SyncConversationsReq {
+  int64 since_ts = 1;   // 0 = 全量
+  string cursor = 2;    // 空 = 第一页
+  uint32 limit = 3;     // ≤ 200
+}
+
+message SyncConversationsResp {
+  repeated .im.channel.v1.Conversation conversations = 1;
+  string next_cursor = 2;  // 空 = 没有更多
+  int64 sync_ts = 3;       // 下次增量同步时作为 since_ts
+}
+
+// ========== GET_MESSAGES (cmd 304) ==========
+
+// 按 seq 分页拉取消息的当前状态（历史漫游、补大空洞）。
+// 过滤「仅自己删除」（user_hidden_messages）；同步路径（cmd 301）不过滤。
+enum PageDirection {
+  PAGE_DIRECTION_UNSPECIFIED = 0;
+  PAGE_BEFORE = 1;  // 取比 anchor_seq 早的消息（向上翻）
+  PAGE_AFTER = 2;   // 取比 anchor_seq 晚的消息（向下补）
+}
+
+message GetMessagesReq {
+  string cid = 1;
+  uint64 anchor_seq = 2;        // 分页锚点：0 = 最新一页
+  PageDirection direction = 3;
+  uint32 limit = 4;             // ≤ 100
+}
+
+message GetMessagesResp {
+  repeated .im.message.v1.Message messages = 1;
+  bool has_more = 2;
+  uint64 start_seq = 3;  // 本人可见起点（加载到此处停止）
+}

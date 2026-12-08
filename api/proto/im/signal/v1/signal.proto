@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package im.signal.v1;
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/signal/v1;signalv1";
+
+// 自定义信令（cmd 900），为音视频信令等场景预留。
+// 透传给目标在线用户（事件 custom.signal），不存储、不保证送达。
+message CustomSignalReq {
+  string target_uid = 1;
+  string cid = 2;      // 关联会话，可为空
+  bytes payload = 3;   // 业务自定义内容
+}
+
+message CustomSignalResp {
+  // 透传即视为成功；目标不在线也返回成功（尽力投递）
+}

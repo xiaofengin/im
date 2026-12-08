@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package im.admin.v1;
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/admin/v1;adminv1";
+
+// 管理命令（cmd 800~803），仅持有管理员 JWT 的调用方可使用。
+
+message AdminDisableUserReq {
+  string uid = 1;
+}
+
+message AdminEnableUserReq {
+  string uid = 1;
+}
+
+message AdminKickUserReq {
+  string uid = 1;
+  string device_class = 2;  // 可选：只踢某一类端（mobile/pc/web），空=全部
+}
+
+message AdminSendNoticeReq {
+  string uid = 1;           // 目标用户，系统通知会话 n:{uid}
+  string title = 2;
+  string text = 3;
+  bytes data = 4;
+}

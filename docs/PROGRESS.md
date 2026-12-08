@@ -27,8 +27,8 @@
 
 | 编号 | 任务 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|
-| P1-1 | proto 全部定义 | 未开始 | | |
-| P1-2 | 代码生成（Go/Swift/Kotlin/Dart） | 未开始 | | |
+| P1-1 | proto 全部定义 | 完成 | | 14 个 proto 文件，`buf lint` 通过；契约测试锁定命令号/事件码/错误码/关闭码与废弃区间 |
+| P1-2 | 代码生成（Go/Swift/Kotlin/Dart） | 进行中 | | Go 已接入（`buf generate` → `server/gen/proto`）；Swift/Kotlin/Dart 待 P11 |
 | P1-3 | pkg/errs | 未开始 | | |
 | P1-4 | pkg/snowflake | 未开始 | | |
 | P1-5 | pkg/logx、metrics、tracing、config（koanf 热加载） | 未开始 | | 当前 config 为 JSON 占位实现，P1-5 替换 |

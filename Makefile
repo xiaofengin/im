@@ -103,13 +103,18 @@ clean: ## 清理构建产物
 # ---------- 协议与数据 ----------
 
 .PHONY: proto
-proto: ## proto 检查与代码生成（P1-2 接入生成）
-	cd $(ROOT)/api/proto && buf lint
-	@if compgen -G "$(ROOT)/api/proto/im/*/v1/*.proto" > /dev/null; then \
-		cd $(ROOT)/api/proto && buf generate; \
-	else \
-		echo "跳过生成：尚无 .proto 文件（P1-1 编写）"; \
-	fi
+proto: ## proto 检查与 Go 代码生成
+	@command -v buf >/dev/null || { echo "缺少 buf：brew install bufbuild/buf/buf，或从 GitHub Releases 下载"; exit 1; }
+	@command -v protoc-gen-go >/dev/null || { echo "缺少 protoc-gen-go：go install google.golang.org/protobuf/cmd/protoc-gen-go@latest"; exit 1; }
+	cd $(ROOT)/api/proto && buf lint && buf generate
+	cd $(SERVER_DIR) && go build ./gen/...
+	@echo "proto 生成完成：server/gen/proto"
+
+.PHONY: proto-check
+proto-check: ## 校验生成代码已提交（CI 用）
+	cd $(ROOT)/api/proto && buf lint && buf generate
+	@cd $(ROOT) && git diff --quiet -- server/gen || { echo "生成代码与仓库不一致，请运行 make proto 并提交"; git status --short server/gen; exit 1; }
+	@echo "生成代码与仓库一致"
 
 .PHONY: proto-breaking
 proto-breaking: ## 检查 proto 是否有破坏性变更（对比 main 分支）

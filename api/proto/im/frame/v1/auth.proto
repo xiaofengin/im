@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+package im.frame.v1;
+
+import "im/common/v1/types.proto";
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/frame/v1;framev1";
+
+// ========== AUTH (cmd 100) ==========
+
+message AuthReq {
+  string token = 1;         // 业务服务器通过 REST 签发的 JWT
+  string device_id = 2;     // SDK 首次安装生成的 UUID，持久保存
+  .im.common.v1.Platform platform = 3;
+  string device_name = 4;   // 例如 "iPhone 15"，用于被踢通知中显示
+  string app_version = 5;
+  string sdk_version = 6;
+  uint32 proto_version = 7; // 当前为 1
+}
+
+message AuthResp {
+  string uid = 1;
+  int64 server_time = 2;      // 用于客户端校准时间（毫秒）
+  uint32 heartbeat_sec = 3;   // 心跳间隔
+  uint64 user_seq = 4;        // 当前最大用户事件 seq
+  ClientConfig config = 5;
+}
+
+// 客户端需要知道的运行期配置（服务端下发，热更新）。
+message ClientConfig {
+  uint32 recall_window_sec = 1;  // 撤回时限
+  uint32 edit_window_sec = 2;    // 编辑时限
+  uint32 text_max_len = 3;       // 文本消息最大长度（字符）
+  // 各会话类型的 full_push_threshold（成员数超过则改用 channel.notify 合并通知）
+  uint32 group_full_push_threshold = 4;
+}
+
+// ========== KICK (cmd 103, S→C) ==========
+
+message KickNotify {
+  uint32 reason = 1;        // 同 CloseCode
+  .im.common.v1.Platform by_platform = 2;   // 踢人设备
+  string by_device_name = 3;
+  int64 at = 4;             // 毫秒时间戳
+}
+
+// ========== LOGOUT (cmd 104) ==========
+
+message LogoutReq {
+  // 保留字段，便于将来扩展（如按设备登出）
+}
+
+// ========== REFRESH_TOKEN (cmd 105) ==========
+
+message RefreshTokenReq {
+  string token = 1;  // 新 token
+}
+
+message RefreshTokenResp {
+  uint64 expires_at = 1;  // 新 token 到期时间（毫秒）
+}

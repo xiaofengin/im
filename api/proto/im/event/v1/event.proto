@@ -1,0 +1,175 @@
+syntax = "proto3";
+
+package im.event.v1;
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/event/v1;eventv1";
+
+import "im/channel/v1/channel.proto";
+import "im/message/v1/message.proto";
+import "im/user/v1/user.proto";
+
+// 事件类型码（见 protocol.md §5.2）。
+enum EventType {
+  EVENT_TYPE_UNSPECIFIED = 0;
+
+  // ---------- 会话事件（带 channel_seq，存储，cmd 301 同步） ----------
+  EVENT_MESSAGE_NEW = 101;
+  EVENT_MESSAGE_EDITED = 102;
+  EVENT_MESSAGE_RECALLED = 103;
+  EVENT_MESSAGE_DELETED = 104;
+  EVENT_CHANNEL_CREATED = 110;
+  EVENT_CHANNEL_UPDATED = 111;
+  EVENT_CHANNEL_OWNER_TRANSFERRED = 112;
+  EVENT_CHANNEL_DISMISSED = 113;
+  EVENT_MEMBER_ADDED = 120;
+  EVENT_MEMBER_REMOVED = 121;
+  EVENT_MEMBER_UPDATED = 122;
+
+  // ---------- 用户事件（带 user_seq，存储，cmd 300 同步） ----------
+  EVENT_CONVERSATION_READ = 201;
+  EVENT_CONVERSATION_SETTINGS = 202;
+  EVENT_CONVERSATION_CLEARED = 203;
+  EVENT_CONVERSATION_LEFT = 204;
+  EVENT_MESSAGE_HIDDEN = 205;
+  EVENT_USER_PROFILE_UPDATED = 230;
+
+  // ---------- 瞬时事件（不存储，只推在线连接，不保证送达） ----------
+  EVENT_PEER_READ = 301;
+  EVENT_CHANNEL_NOTIFY = 302;
+  EVENT_CUSTOM_SIGNAL = 303;
+}
+
+// 统一事件结构（cmd 400 推送、cmd 300/301 同步都返回这个）。
+// 幂等应用：会话事件按 (cid, channel_seq)，用户事件按 user_seq。
+message Event {
+  EventType type = 1;
+  string cid = 2;              // 会话相关事件填写
+  uint64 channel_seq = 3;      // 会话事件：本事件的 channel_seq；其他为 0
+  uint64 user_seq = 4;         // 用户事件：本事件的 user_seq；其他为 0
+  uint64 msg_index = 5;        // 会话事件：本事件发生后会话的 msg_count（计算未读）
+  string operator_uid = 6;     // 操作人
+  int64 created_at = 7;        // 服务端时间（毫秒）
+  oneof payload {
+    .im.message.v1.Message message_new = 101;                 // EVENT_MESSAGE_NEW
+    MessageEdited message_edited = 102;
+    MessageRecalled message_recalled = 103;
+    MessageDeleted message_deleted = 104;
+    .im.channel.v1.GroupInfo channel_created = 110;
+    ChannelUpdated channel_updated = 111;
+    OwnerTransferred channel_owner_transferred = 112;
+    ChannelDismissed channel_dismissed = 113;
+    MembersAdded members_added = 120;
+    MembersRemoved members_removed = 121;
+    MemberUpdated member_updated = 122;
+    ConversationRead conversation_read = 201;
+    ConversationSettings conversation_settings = 202;
+    ConversationCleared conversation_cleared = 203;
+    ConversationLeft conversation_left = 204;
+    MessageHidden message_hidden = 205;
+    .im.user.v1.User user_profile_updated = 230;
+    PeerRead peer_read = 301;
+    ChannelNotify channel_notify = 302;
+    CustomSignal custom_signal = 303;
+  }
+}
+
+// 事件推送帧（cmd 400 的 body）。可批量，一次连接写入更高效。
+message EventPush {
+  repeated Event events = 1;
+}
+
+// ---------- 载荷 ----------
+
+message MessageEdited {
+  uint64 seq = 1;        // 被编辑的消息 seq
+  bytes content = 2;     // 新内容
+  uint32 version = 3;
+  int64 edited_at = 4;
+}
+
+message MessageRecalled {
+  uint64 seq = 1;        // 被撤回的消息 seq
+}
+
+message MessageDeleted {
+  repeated uint64 seq = 1;
+}
+
+message ChannelUpdated {
+  // 只设置有变化的字段
+  optional string name = 1;
+  optional string avatar = 2;
+  optional string notice = 3;
+  optional uint32 invite_mode = 4;
+  optional bool mute_all = 5;
+  bytes extra = 6;
+}
+
+// 群解散，载荷为空。
+message ChannelDismissed {}
+
+message OwnerTransferred {
+  string old_owner_uid = 1;
+  string new_owner_uid = 2;
+}
+
+message MembersAdded {
+  repeated .im.channel.v1.GroupMember members = 1;
+}
+
+message MembersRemoved {
+  repeated string uids = 1;
+  uint32 reason = 2;  // 1=KICKED 被移除 2=QUIT 主动退出
+}
+
+message MemberUpdated {
+  string uid = 1;
+  uint32 role = 2;
+  int64 muted_until = 3;
+}
+
+message ConversationRead {
+  string cid = 1;
+  uint64 read_seq = 2;
+  uint64 read_msg_index = 3;
+}
+
+message ConversationSettings {
+  string cid = 1;
+  bool pinned = 2;
+  int64 pinned_at = 3;
+  bool muted = 4;
+}
+
+message ConversationCleared {
+  string cid = 1;
+  uint64 clear_seq = 2;
+}
+
+message ConversationLeft {
+  string cid = 1;
+  uint32 reason = 2;  // 1=KICKED 2=QUIT
+}
+
+message MessageHidden {
+  string cid = 1;
+  repeated uint64 seq = 2;
+}
+
+// 瞬时事件载荷
+message PeerRead {
+  string cid = 1;
+  string uid = 2;       // 对方
+  uint64 read_seq = 3;
+}
+
+message ChannelNotify {
+  string cid = 1;
+  uint64 max_seq = 2;   // 客户端收到后用 SYNC_CHANNEL_EVENTS 拉取
+}
+
+message CustomSignal {
+  string from_uid = 1;
+  string cid = 2;       // 关联会话，可为空
+  bytes payload = 3;
+}

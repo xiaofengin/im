@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package im.common.v1;
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/common/v1;commonv1";
+
+// 错误码定义（唯一权威来源）。
+// 完整语义见 docs/design/protocol.md §7。规则：
+//   - 0 表示成功
+//   - 10xxx 通用 / 11xxx 鉴权 / 20xxx 消息 / 30xxx 会话与群组
+//   - 40xxx 预留（原好友关系错误码，已废弃不复用）
+//   - 50xxx 内容审核（预留）/ 60xxx 权限
+//   - 新增只追加，不删除、不重编号；废弃的编号保留
+enum Code {
+  CODE_UNSPECIFIED = 0;  // 成功（proto3 零值约定，语义即「无错误」）
+
+  // ---------- 10xxx 通用 ----------
+  CODE_INTERNAL_ERROR = 10001;   // 服务内部错误
+  CODE_INVALID_PARAM = 10002;    // 参数错误
+  CODE_RATE_LIMITED = 10003;     // 请求过于频繁
+  CODE_TIMEOUT = 10004;          // 服务端处理超时
+  CODE_UNSUPPORTED_CMD = 10005;  // 不支持的命令
+  CODE_BUSY = 10006;             // 服务繁忙，请稍后重试
+
+  // ---------- 11xxx 鉴权 ----------
+  CODE_TOKEN_INVALID = 11001;      // token 无效
+  CODE_TOKEN_EXPIRED = 11002;      // token 已过期
+  CODE_ACCOUNT_DISABLED = 11003;   // 账号已被禁用
+  CODE_SDK_TOO_OLD = 11004;        // SDK 版本过低
+  CODE_UNAUTHENTICATED = 11005;    // 未鉴权（AUTH 之前发送了其他命令）
+  CODE_DEVICE_LIMIT = 11006;       // 同类端在线设备数已达上限（配置为拒绝新登录时）
+
+  // ---------- 20xxx 消息 ----------
+  CODE_MSG_NOT_FOUND = 20001;       // 消息不存在（或已过期清理）
+  CODE_MSG_INVALID = 20002;         // 消息内容非法或超长
+  CODE_RECALL_WINDOW_EXPIRED = 20003;  // 超过撤回时限
+  CODE_EDIT_WINDOW_EXPIRED = 20004;    // 超过编辑时限
+  CODE_MSG_FORBIDDEN = 20005;       // 无权操作这条消息
+  CODE_MSG_TYPE_NOT_EDITABLE = 20006;  // 该类型的消息不允许编辑
+  CODE_MSG_GONE = 20007;            // 消息已撤回或已删除
+
+  // ---------- 30xxx 会话与群组 ----------
+  CODE_CONV_NOT_FOUND = 30001;      // 会话不存在（需先创建，见 conversation.md）
+  CODE_NOT_MEMBER = 30002;          // 你不是该会话的成员
+  CODE_GROUP_DISMISSED = 30003;     // 群已解散
+  CODE_GROUP_FULL = 30004;          // 群人数已达上限
+  CODE_YOU_ARE_MUTED = 30005;       // 你已被禁言
+  CODE_GROUP_MUTED = 30006;         // 全员禁言中
+  CODE_NO_ADMIN_ROLE = 30007;       // 没有群管理权限
+  CODE_ALREADY_MEMBER = 30008;      // 用户已经在群中
+  CODE_OWNER_CANNOT_QUIT = 30009;   // 群主不能退群，请先转让群主
+  CODE_CANNOT_SELF = 30010;         // 不能对自己执行该操作
+  CODE_USER_NOT_FOUND = 30011;      // 用户不存在
+
+  // ---------- 50xxx 内容审核（预留，本期不返回） ----------
+  CODE_CONTENT_VIOLATION = 50001;   // 内容违规，发送失败
+
+  // ---------- 60xxx 权限 ----------
+  CODE_ADMIN_REQUIRED = 60001;      // 需要管理员权限
+}

@@ -1,0 +1,113 @@
+syntax = "proto3";
+
+package im.message.v1;
+
+import "im/message/v1/message.proto";
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/message/v1;messagev1";
+
+// ========== SEND_MSG (cmd 200) ==========
+
+// 会话必须先创建（见 conversation.md），不存在返回 CODE_CONV_NOT_FOUND。
+// 幂等键：(cid, sender, client_msg_id)，重复请求返回原 seq 和 msg_id。
+message SendMsgReq {
+  string cid = 1;
+  MsgType type = 2;
+  bytes content = 3;        // 对应 MsgType 的 Content protobuf
+  string client_msg_id = 4; // UUID v7
+}
+
+message SendMsgResp {
+  string cid = 1;
+  uint64 seq = 2;
+  uint64 msg_id = 3;
+  int64 created_at = 4;
+  string client_msg_id = 5;  // 回显，便于客户端匹配
+}
+
+// ========== EDIT_MSG (cmd 201) ==========
+
+// 只能编辑自己发的消息，且在编辑时限内；产生事件 message.edited。
+message EditMsgReq {
+  string cid = 1;
+  uint64 seq = 2;        // 目标消息
+  bytes content = 3;     // 新内容（同类型）
+}
+
+message EditMsgResp {
+  string cid = 1;
+  uint64 seq = 2;
+  uint32 version = 3;
+  int64 edited_at = 4;
+}
+
+// ========== RECALL_MSG (cmd 202) ==========
+
+// 本人在时限内；群主和群管理员可不限时撤回成员消息；admin 不受限制。
+message RecallMsgReq {
+  string cid = 1;
+  uint64 seq = 2;
+}
+
+message RecallMsgResp {
+  string cid = 1;
+  uint64 seq = 2;  // 撤回事件的新 seq（消息本身的 seq 不变）
+}
+
+// ========== DELETE_MSG (cmd 203) ==========
+
+enum DeleteScope {
+  DELETE_SCOPE_UNSPECIFIED = 0;
+  DELETE_SCOPE_SELF = 1;  // 仅自己删除（默认），事件 message.hidden
+  DELETE_SCOPE_ALL = 2;   // 对所有人删除（仅 admin），事件 message.deleted
+}
+
+message DeleteMsgReq {
+  string cid = 1;
+  repeated uint64 seq = 2;
+  DeleteScope scope = 3;
+}
+
+message DeleteMsgResp {
+  string cid = 1;
+  repeated uint64 seq = 2;
+}
+
+// ========== CLEAR_HISTORY (cmd 204) ==========
+
+// 清空自己在该会话的聊天记录（clear_seq），历史对本人不可见。
+message ClearHistoryReq {
+  string cid = 1;
+}
+
+message ClearHistoryResp {
+  string cid = 1;
+  uint64 clear_seq = 2;
+}
+
+// ========== MARK_READ (cmd 205) ==========
+
+// 上报已读 seq；服务端 1 秒内合并写入（事件 conversation.read、peer.read）。
+message MarkReadReq {
+  string cid = 1;
+  uint64 seq = 2;  // 已读到的位置（不含之外的为未读）
+}
+
+message MarkReadResp {
+  string cid = 1;
+  uint64 read_seq = 2;
+}
+
+// ========== GET_READ_RECEIPT (cmd 305) ==========
+
+// 群聊某条消息的已读情况。成员数超过 full_push_threshold 时只返回人数。
+message GetReadReceiptReq {
+  string cid = 1;
+  uint64 seq = 2;  // 目标消息
+}
+
+message GetReadReceiptResp {
+  uint32 read_count = 1;
+  uint32 unread_count = 2;
+  repeated string read_uids = 3;  // 超过配置阈值时为空
+}

@@ -1,0 +1,92 @@
+syntax = "proto3";
+
+package im.frame.v1;
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/frame/v1;framev1";
+
+// 帧标志位（Frame.flags）。
+enum FrameFlag {
+  FRAME_FLAG_UNSPECIFIED = 0;
+  FLAG_GZIP = 0x1;      // body 已 gzip 压缩
+  FLAG_RESPONSE = 0x2;  // 这是一个响应帧（cmd 与请求相同，用 req_id 匹配）
+}
+
+// WebSocket 二进制帧（protobuf 编码），协议见 docs/design/protocol.md §1~§2。
+// 规则：
+//   - 只用 Binary 帧；Text 帧直接断开（4007）
+//   - 响应帧与请求使用同一个 cmd，并设置 FLAG_RESPONSE
+//   - req_id 只在单个连接内有效，重连后客户端从 1 重新计数
+message Frame {
+  uint32 cmd = 1;       // 命令号，见 Cmd
+  uint64 req_id = 2;    // 请求 ID：客户端每个连接从 1 递增；服务端推送为 0
+  uint32 flags = 3;     // FrameFlag 按位组合
+  int32 code = 4;       // 响应码：0=成功，其他见 im.common.v1.Code（只用于响应帧）
+  string msg = 5;       // 错误说明（只用于调试，客户端不要直接展示）
+  bytes body = 6;       // 请求 / 响应 / 推送的具体内容（对应命令的消息）
+  string trace_id = 7;  // 链路追踪 ID，客户端可不填，由网关生成
+}
+
+// 命令号。完整语义见 protocol.md §4。
+// 600–699 为原好友关系命令段，已废弃，编号保留不复用。
+enum Cmd {
+  CMD_UNSPECIFIED = 0;
+
+  // ---------- 1xx 连接 ----------
+  CMD_AUTH = 100;             // C→S 鉴权（必须是第一帧）
+  CMD_PING = 101;             // C→S 心跳
+  CMD_KICK = 103;             // S→C 被踢通知（随后关闭连接）
+  CMD_LOGOUT = 104;           // C→S 登出
+  CMD_REFRESH_TOKEN = 105;    // C→S 换新 token（不断开）
+
+  // ---------- 2xx 消息 ----------
+  CMD_SEND_MSG = 200;
+  CMD_EDIT_MSG = 201;
+  CMD_RECALL_MSG = 202;
+  CMD_DELETE_MSG = 203;
+  CMD_CLEAR_HISTORY = 204;
+  CMD_MARK_READ = 205;
+
+  // ---------- 3xx 同步与查询 ----------
+  CMD_SYNC_USER_EVENTS = 300;
+  CMD_SYNC_CHANNEL_EVENTS = 301;
+  CMD_SYNC_CONVERSATIONS = 302;
+  CMD_GET_CONVERSATION = 303;
+  CMD_GET_MESSAGES = 304;
+  CMD_GET_READ_RECEIPT = 305;
+
+  // ---------- 4xx 服务端推送 ----------
+  CMD_EVENT_PUSH = 400;       // S→C 统一事件推送（可批量）
+
+  // ---------- 5xx 会话与群组 ----------
+  CMD_SET_CONV_SETTINGS = 500;
+  CMD_CREATE_CONVERSATION = 501;  // 创建单聊会话（参考 Stream channel.create）
+  CMD_CREATE_GROUP = 510;
+  CMD_UPDATE_GROUP = 511;
+  CMD_DISMISS_GROUP = 512;
+  CMD_TRANSFER_GROUP = 513;
+  CMD_ADD_MEMBERS = 514;
+  CMD_REMOVE_MEMBERS = 515;
+  CMD_QUIT_GROUP = 516;
+  CMD_SET_MEMBER_ROLE = 517;
+  CMD_MUTE_MEMBER = 518;
+  CMD_MUTE_ALL = 519;
+  CMD_GET_GROUP = 520;
+  CMD_GET_MEMBERS = 521;
+
+  // ---------- 7xx 用户 ----------
+  CMD_GET_USERS = 700;
+  CMD_UPDATE_PROFILE = 701;
+  CMD_GET_SETTINGS = 702;     // 预留
+  CMD_UPDATE_SETTINGS = 703;  // 预留
+  CMD_SET_PUSH_TOKEN = 704;
+  CMD_GET_UPLOAD_URL = 705;
+
+  // ---------- 8xx 管理（admin） ----------
+  CMD_ADMIN_DISABLE_USER = 800;
+  CMD_ADMIN_ENABLE_USER = 801;
+  CMD_ADMIN_KICK_USER = 802;
+  CMD_ADMIN_SEND_NOTICE = 803;
+
+  // ---------- 9xx 自定义信令 ----------
+  CMD_CUSTOM_SIGNAL = 900;
+}

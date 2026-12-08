@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package im.internal.v1;
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/internal/v1;internalv1";
+
+import "im/event/v1/event.proto";
+
+// 服务间 gRPC：Logic ↔ Gateway。不对外。
+
+// 网关上行：客户端业务帧经网关转发给 Logic。
+// 按 uid 一致性哈希选择 Logic 实例，保证同一用户的请求有序。
+message UplinkFrame {
+  string uid = 1;
+  string device_id = 2;
+  string conn_id = 3;      // 网关连接 ID，响应路由用
+  uint32 cmd = 4;
+  uint64 req_id = 5;
+  bytes body = 6;
+  string trace_id = 7;
+}
+
+// Logic 返回给网关的下行帧：网关按 conn_id 找到连接写回客户端。
+message DownlinkFrame {
+  string conn_id = 1;
+  uint32 cmd = 2;          // 原命令（响应）或 EVENT_PUSH
+  uint64 req_id = 3;       // 响应时回带
+  int32 code = 4;
+  string msg = 5;
+  bytes body = 6;
+}
+
+// 批量推送目标。
+message PushTarget {
+  string uid = 1;
+  string device_id = 2;    // 空 = 该用户所有在线设备
+}
+
+// Logic → Gateway：推送事件。
+message PushReq {
+  repeated PushTarget targets = 1;
+  .im.event.v1.EventPush events = 2;
+}
+
+message PushResp {
+  uint32 delivered = 1;  // 送达的连接数
+}
+
+// Logic → Gateway：踢下线。
+message KickReq {
+  string uid = 1;
+  string device_class = 2;  // 可选
+  uint32 reason = 3;        // CloseCode
+}
+
+message KickResp {
+  uint32 kicked = 1;
+}
+
+message Empty {}
+
+service Gateway {
+  // 上行：网关把客户端帧流式转给 Logic，Logic 的响应流回网关。
+  rpc Uplink(stream UplinkFrame) returns (stream DownlinkFrame);
+  // 下行：Logic 主动推送 / 踢人。
+  rpc Push(PushReq) returns (PushResp);
+  rpc Kick(KickReq) returns (KickResp);
+}

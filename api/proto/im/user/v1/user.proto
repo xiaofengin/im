@@ -1,0 +1,58 @@
+syntax = "proto3";
+
+package im.user.v1;
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/user/v1;userv1";
+
+// 用户公开资料（对外只返回这些字段）。
+message User {
+  string uid = 1;
+  string nickname = 2;
+  string avatar = 3;
+  bytes extra = 4;       // 业务扩展，SDK 只透传
+  int64 updated_at = 5;
+}
+
+// ========== GET_USERS (cmd 700) ==========
+
+message GetUsersReq {
+  repeated string uids = 1;  // 单次最多 100 个
+}
+
+message GetUsersResp {
+  repeated User users = 1;
+  repeated string missing_uids = 2;  // 不存在的 uid
+}
+
+// ========== UPDATE_PROFILE (cmd 701) ==========
+
+message UpdateProfileReq {
+  string nickname = 1;  // 空表示不修改
+  string avatar = 2;
+  bytes extra = 3;
+}
+
+// ========== SET_PUSH_TOKEN (cmd 704) ==========
+
+// 由原生层获取系统推送 token 后上报；token 为空表示取消推送。
+message SetPushTokenReq {
+  string token = 1;
+  string provider = 2;  // apns / fcm / huawei / honor / xiaomi / oppo / vivo / meizu
+}
+
+// ========== GET_UPLOAD_URL (cmd 705) ==========
+
+// 获取对象存储的预签名上传地址，客户端直传，不经过 WebSocket。
+message GetUploadUrlReq {
+  string file_name = 1;
+  uint64 file_size = 2;
+  string mime_type = 3;
+  uint32 message_type = 4;  // 2=图片 3=语音 4=视频 5=文件
+}
+
+message GetUploadUrlResp {
+  string upload_url = 1;    // 预签名 URL（PUT 上传）
+  string object_key = 2;    // 上传完成后的对象标识，填进消息内容的 url 字段
+  string download_url = 3;  // 下载地址
+  int64 expires_at = 4;
+}

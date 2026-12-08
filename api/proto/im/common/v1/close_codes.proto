@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package im.common.v1;
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/common/v1;commonv1";
+
+// WebSocket 关闭码（见 docs/design/protocol.md §6）。
+// 关闭原因（close reason）为 JSON，最长 123 字节，例如 {"retry_after":12}。
+enum CloseCode {
+  CLOSE_CODE_UNSPECIFIED = 0;
+  CLOSE_NORMAL = 1000;        // 正常关闭（登出时不重连）
+  CLOSE_GOING_AWAY = 1001;    // 服务端正常关闭（退避重连）
+  CLOSE_ABNORMAL = 1006;      // 异常断开（未收到关闭帧，退避重连）
+
+  // 4xxx 应用层
+  CLOSE_TOKEN_EXPIRED = 4001;   // token 无效或过期：刷新 token 后立即重连
+  CLOSE_KICKED = 4002;          // 被同类端的新设备踢下线：不重连
+  CLOSE_BANNED = 4003;          // 账号被禁用：不重连
+  CLOSE_SDK_TOO_OLD = 4004;     // SDK 版本过低：不重连，提示升级
+  CLOSE_REPLACED = 4005;        // 同设备新连接替换：不重连
+  CLOSE_AUTH_TIMEOUT = 4006;    // 鉴权超时（5 秒未发送 AUTH）：退避重连
+  CLOSE_PROTOCOL_ERROR = 4007;  // 协议错误（Text 帧、帧过大、无法解析）：退避重连并上报日志
+  CLOSE_OVERLOADED = 4010;      // 服务端过载：按 close reason 中的 retry_after 等待
+  CLOSE_MIGRATING = 4011;       // 服务端迁移（发版）：按 spread 秒随机延迟后重连
+}

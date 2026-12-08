@@ -1,0 +1,178 @@
+syntax = "proto3";
+
+package im.channel.v1;
+
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/channel/v1;channelv1";
+
+import "im/message/v1/message.proto";
+
+// 会话类型。
+enum ConvType {
+  CONV_TYPE_UNSPECIFIED = 0;
+  CONV_TYPE_SINGLE = 1;   // 单聊
+  CONV_TYPE_GROUP = 2;    // 群聊
+  CONV_TYPE_LIVE = 3;     // 预留（聊天室）
+  CONV_TYPE_SYSTEM = 4;   // 系统通知
+}
+
+// 会话摘要（SYNC_CONVERSATIONS / GET_CONVERSATION 返回，见 protocol.md §8.3）。
+// start_seq / unread_count 等服务端实时计算。
+message Conversation {
+  string cid = 1;
+  ConvType type = 2;
+  string name = 3;             // 群聊为群资料；单聊为空，客户端用对方资料展示
+  string avatar = 4;
+  string peer_uid = 5;         // 单聊对方
+  uint32 status = 6;           // 1=正常 2=已解散
+  // 群聊字段
+  string owner_uid = 7;
+  uint32 member_count = 8;
+  bool mute_all = 9;
+  uint32 invite_mode = 10;     // 1=所有成员可邀请 2=仅群主和群管理员
+  string notice = 11;
+  bytes extra = 12;
+  // 本人状态
+  uint32 my_role = 13;         // 1=成员 2=群管理员 3=群主；单聊为 0
+  int64 my_muted_until = 14;
+  bool left = 15;              // 已退群/被移除（服务端不返回 left 的会话，此字段用于事件）
+  // 游标与未读
+  uint64 max_seq = 16;         // 会话当前最大 seq
+  uint64 start_seq = 17;       // 本人可见最小 seq = max(min_seq, joined_seq, clear_seq+1)
+  uint64 msg_count = 18;       // 消息累计数
+  uint64 read_seq = 19;        // 本人已读位置
+  uint64 read_msg_index = 20;  // 本人已读到的 msg_count 位置
+  uint32 unread_count = 21;    // = msg_count - read_msg_index（服务端计算）
+  uint64 peer_read_seq = 22;   // 单聊：对方已读到的 seq
+  uint64 clear_seq = 23;
+  // 本人设置
+  bool pinned = 24;
+  int64 pinned_at = 25;
+  bool muted = 26;             // 免打扰
+  // 最后一条消息
+  .im.message.v1.Message last_msg = 27;
+  int64 last_msg_at = 28;
+}
+
+// 群资料。
+message GroupInfo {
+  string cid = 1;
+  string name = 2;
+  string avatar = 3;
+  string notice = 4;
+  string owner_uid = 5;
+  uint32 member_count = 6;
+  uint32 max_members = 7;      // 0=使用配置默认值
+  bool mute_all = 8;
+  uint32 invite_mode = 9;
+  uint32 status = 10;          // 1=正常 2=已解散
+  bytes extra = 11;
+  int64 created_at = 12;
+}
+
+// 群成员。
+message GroupMember {
+  string uid = 1;
+  uint32 role = 2;             // 1=成员 2=群管理员 3=群主
+  int64 muted_until = 3;
+  string inviter_uid = 4;
+  int64 joined_at = 5;
+}
+
+// ========== 会话设置与创建（5xx 命令） ==========
+
+message SetConvSettingsReq {
+  string cid = 1;
+  bool pinned = 2;    // 客户端用「是否变化」语义：置位即置顶
+  bool muted = 3;
+}
+
+// 创建单聊会话（cmd 501，参考 Stream channel.create）。
+// cid 按双方 uid 排序生成（s:小uid:大uid），幂等。
+message CreateConversationReq {
+  string peer_uid = 1;  // 必填，不能是自己
+}
+
+// ========== 群组操作（5xx 命令） ==========
+
+message CreateGroupReq {
+  string name = 1;
+  string avatar = 2;
+  string notice = 3;
+  repeated string member_uids = 4;  // 初始成员（创建者自动为群主）
+  string create_req_id = 5;         // 幂等键，可选
+  bytes extra = 6;
+}
+
+message AddMembersReq {
+  string cid = 1;
+  repeated string uids = 2;
+}
+
+message AddMembersResp {
+  repeated string added_uids = 1;
+  repeated string failed_uids = 2;  // 已在群 / 用户不存在等
+}
+
+message RemoveMembersReq {
+  string cid = 1;
+  repeated string uids = 2;
+}
+
+message QuitGroupReq {
+  string cid = 1;
+}
+
+message UpdateGroupReq {
+  string cid = 1;
+  string name = 2;         // 空表示不修改
+  string avatar = 3;
+  string notice = 4;
+  uint32 invite_mode = 5;  // 0 表示不修改
+  bytes extra = 6;
+}
+
+message DismissGroupReq {
+  string cid = 1;
+}
+
+message TransferGroupReq {
+  string cid = 1;
+  string new_owner_uid = 2;
+}
+
+message SetMemberRoleReq {
+  string cid = 1;
+  string uid = 2;
+  uint32 role = 3;  // 1=普通成员 2=群管理员
+}
+
+message MuteMemberReq {
+  string cid = 1;
+  string uid = 2;
+  int64 duration_sec = 3;  // 0 表示解除禁言
+}
+
+message MuteAllReq {
+  string cid = 1;
+  bool mute_all = 2;
+}
+
+message GetGroupReq {
+  string cid = 1;
+}
+
+message GetMembersReq {
+  string cid = 1;
+  string cursor = 2;  // 空=第一页
+  uint32 limit = 3;   // ≤ 200
+}
+
+message GetMembersResp {
+  repeated GroupMember members = 1;
+  string next_cursor = 2;
+}
+
+// GET_CONVERSATION (cmd 303)
+message GetConversationReq {
+  string cid = 1;
+}
