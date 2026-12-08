@@ -41,14 +41,6 @@
     "public_key": "deploy/dev/keys/jwt_public.pem",
     "access_ttl": "24h"
   },
-  "single_chat": {
-    "callback_on_first_message": false,
-    "callback_url": "",
-    "callback_secret": "",
-    "callback_timeout": "5s",
-    "callback_fail_open": false,
-    "callback_cache_ttl": "60s"
-  },
   "retention": {
     "single": { "days": 365, "max_messages": 10000 },
     "group": { "days": 365, "max_messages": 50000 },

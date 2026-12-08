@@ -326,43 +326,21 @@ B 重连后：
   ④ 如果 B 尝试 SYNC_CHANNEL_EVENTS，服务端返回空列表（left_seq > 0，不再下发）
 ```
 
-### 5.8 好友关系被业务服务器解除
+### 5.8 给从未聊过的用户发消息（会话不存在）
 
 ```
-离线期间：业务服务器删除了 A 和 B 的好友关系，并调用 IM 的
-          POST /conversations/{cid}/unfriend
-          → IM 把双方 user_conversations.friend_deleted 置 1
-          → 下发用户事件 conversation.settings { cid, ..., friend_deleted=true }
-
-B 重连后：
-  ① SYNC_USER_EVENTS 返回 conversation.settings 事件
-  ② SDK 更新本地会话的 friend_deleted = 1
-  ③ 会话仍在列表里，顶部显示「对方已不是你的好友」，输入框禁用
-  ④ 如果 B 仍然尝试发送（比如旧界面），SEND_MSG 返回 40012，
-     消息标记为发送失败
-
-  若期间 B 尝试发消息（离线状态）：
-  SDK 立即返回 1001 网络不可用，消息标记为发送失败，不会进入队列；
-  B 上线后若手动重试，服务端返回 40012，仍标记为发送失败
-```
-
-### 5.9 首次给从未聊过的用户发消息（离线恢复无关，但同一条路径）
-
-```
-场景：A 第一次给 B 发消息，IM 中没有 cid = s:a:b 的会话
+场景：A 想给 B 发消息，但双方从未创建过会话
 
 发送时：
-  ① SEND_MSG → IM 发现无会话
-  ② 回调业务服务器 POST {single_chat.callback_url}（5 秒超时）
-  ③ allow=true  → IM 创建会话 + 双方 user_conversations，正常发送
-     allow=false → 返回 40013（或业务服务器指定的 code），消息发送失败
+  ① SEND_MSG → IM 发现会话不存在
+  ② 返回 30001「会话不存在」，消息发送失败
+  ③ 客户端引导用户先调用 CreateConversation(B)，创建成功后再发送
 
-  另一端的 B 不在线的话：
-  之后 B 上线，SYNC_CONVERSATIONS 会返回这个新会话，
-  SYNC_CHANNEL_EVENTS 拉到那条消息，与普通离线消息一致。
+  如果会话是离线期间由对端或业务服务器创建的：
+  A 上线后 SYNC_CONVERSATIONS 会返回该会话，之后可正常发送。
 ```
 
-### 5.10 数据已被清理
+### 5.9 数据已被清理
 
 ```
 场景：B 离线超过 1 年（保留期），服务端已清理了旧消息

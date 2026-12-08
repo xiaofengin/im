@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -58,8 +57,6 @@ type Config struct {
 	Etcd   EtcdConfig   `json:"etcd"`
 	JWT    JWTConfig    `json:"jwt"`
 
-	// SingleChat 是单聊相关策略（见 docs/design/friend.md）。
-	SingleChat SingleChatConfig `json:"single_chat"`
 	// Retention 是数据保留策略（见 docs/design/database.md §5）。
 	Retention RetentionConfig `json:"retention"`
 	// MultiDevice 是多端同时在线的数量限制（见 PLAN D8）。
@@ -120,16 +117,6 @@ type JWTConfig struct {
 	PrivateKey string   `json:"private_key"` // PEM 文件路径（ES256）
 	PublicKey  string   `json:"public_key"`  // PEM 文件路径
 	AccessTTL  Duration `json:"access_ttl"`
-}
-
-// SingleChatConfig 是单聊策略。
-type SingleChatConfig struct {
-	CallbackOnFirstMessage bool     `json:"callback_on_first_message"`
-	CallbackURL            string   `json:"callback_url"`
-	CallbackSecret         string   `json:"callback_secret"`
-	CallbackTimeout        Duration `json:"callback_timeout"`
-	CallbackFailOpen       bool     `json:"callback_fail_open"`
-	CallbackCacheTTL       Duration `json:"callback_cache_ttl"`
 }
 
 // RetentionConfig 是数据保留策略。
@@ -194,12 +181,6 @@ func Default() *Config {
 		JWT: JWTConfig{
 			Issuer:    "im",
 			AccessTTL: Duration(24 * time.Hour),
-		},
-		SingleChat: SingleChatConfig{
-			CallbackOnFirstMessage: false,
-			CallbackTimeout:        Duration(5 * time.Second),
-			CallbackFailOpen:       false,
-			CallbackCacheTTL:       Duration(60 * time.Second),
 		},
 		Retention: RetentionConfig{
 			Single:         RetentionRule{Days: 365, MaxMessages: 10000},
@@ -276,17 +257,6 @@ func applyEnv(cfg *Config) {
 	if v := os.Getenv(envPrefix + "ETCD_ENDPOINTS"); v != "" {
 		cfg.Etcd.Endpoints = splitCSV(v)
 	}
-	if v := os.Getenv(envPrefix + "SINGLE_CHAT_CALLBACK_URL"); v != "" {
-		cfg.SingleChat.CallbackURL = v
-	}
-	if v := os.Getenv(envPrefix + "SINGLE_CHAT_CALLBACK_SECRET"); v != "" {
-		cfg.SingleChat.CallbackSecret = v
-	}
-	if v := os.Getenv(envPrefix + "SINGLE_CHAT_CALLBACK_ON_FIRST_MESSAGE"); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			cfg.SingleChat.CallbackOnFirstMessage = b
-		}
-	}
 }
 
 func splitCSV(s string) []string {
@@ -329,14 +299,6 @@ func (c *Config) Validate() error {
 	}
 	if c.JWT.PrivateKey == "" || c.JWT.PublicKey == "" {
 		errs = append(errs, "jwt.private_key 与 jwt.public_key 不能为空")
-	}
-	if c.SingleChat.CallbackOnFirstMessage {
-		if c.SingleChat.CallbackURL == "" {
-			errs = append(errs, "single_chat.callback_on_first_message=true 时 callback_url 不能为空")
-		}
-		if c.SingleChat.CallbackSecret == "" {
-			errs = append(errs, "single_chat.callback_on_first_message=true 时 callback_secret 不能为空")
-		}
 	}
 	if c.Server.ShutdownTimeout <= 0 {
 		errs = append(errs, "server.shutdown_timeout 必须大于 0")

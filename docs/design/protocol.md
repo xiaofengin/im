@@ -1,7 +1,7 @@
 # 通信协议
 
 > 版本：v0.4（与 [PLAN.md](../PLAN.md) v0.4 对应）
-> 相关文档：[database.md](database.md)（表结构）· [client-api.md](client-api.md)（客户端 API）· [friend.md](friend.md)（好友关系集成）
+> 相关文档：[database.md](database.md)（表结构）· [client-api.md](client-api.md)（客户端 API）· [conversation.md](conversation.md)（会话创建，参考 Stream）
 
 ---
 
@@ -83,7 +83,7 @@ message Frame {
 
 | cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |
 |---|---|---|---|---|---|---|
-| 200 | SEND_MSG | C→S | `SendMsgReq` | `SendMsgResp` | user | 按 `(cid, sender, client_msg_id)` 幂等；单聊会话存在时校验 `friend_deleted`（40012）；会话不存在时走「首次发消息判定」，见 §11.3 |
+| 200 | SEND_MSG | C→S | `SendMsgReq` | `SendMsgResp` | user | 按 `(cid, sender, client_msg_id)` 幂等；会话必须先创建（不存在返回 30001），见 [conversation.md](conversation.md) |
 | 201 | EDIT_MSG | C→S | `EditMsgReq` | `EditMsgResp` | user | 只能编辑自己发的消息，并且在编辑时限内；产生事件 102 |
 | 202 | RECALL_MSG | C→S | `RecallMsgReq` | `RecallMsgResp` | user | 本人在时限内；群主和群管理员可以不限时撤回成员的消息；admin 不受限制。产生事件 103 |
 | 203 | DELETE_MSG | C→S | `DeleteMsgReq` | `DeleteMsgResp` | user / admin | `scope=SELF`：只对自己隐藏（事件 205）；`scope=ALL`：对所有人删除，**只有 admin 可用**（事件 104） |
@@ -112,6 +112,7 @@ message Frame {
 | cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |
 |---|---|---|---|---|---|---|
 | 500 | SET_CONV_SETTINGS | C→S | `SetConvSettingsReq` | 空 | user（成员） | 置顶、免打扰（事件 202） |
+| 501 | CREATE_CONVERSATION | C→S | `CreateConversationReq` | `Conversation` | user | 创建单聊会话（参考 Stream 的 channel.create）。`peer_uid` 必填、不能是自己；cid 按双方 uid 排序生成，幂等（事件 110） |
 | 510 | CREATE_GROUP | C→S | `CreateGroupReq` | `Conversation` | user | 按 `create_req_id` 幂等（事件 110、120） |
 | 511 | UPDATE_GROUP | C→S | `UpdateGroupReq` | 空 | 群主 / 群管理员 / admin | 名称、头像、公告、扩展字段、邀请方式（事件 111） |
 | 512 | DISMISS_GROUP | C→S | `DismissGroupReq` | 空 | 群主 / admin | 事件 113 |
@@ -201,7 +202,7 @@ message Event {
 | 码 | 名称 | 载荷 | 接收者 | 触发 |
 |---|---|---|---|---|
 | 201 | conversation.read | `ConversationRead { cid, read_seq, read_msg_index }` | 本人所有设备 | 205 |
-| 202 | conversation.settings | `ConversationSettings { cid, pinned, pinned_at, muted, friend_deleted }` | 本人所有设备 | 500、REST unfriend / refriend |
+| 202 | conversation.settings | `ConversationSettings { cid, pinned, pinned_at, muted }` | 本人所有设备 | 500 |
 | 203 | conversation.cleared | `ConversationCleared { cid, clear_seq }` | 本人所有设备 | 204 |
 | 204 | conversation.left | `ConversationLeft { cid, reason: KICKED/QUIT }` | 被移除者 / 退群者的所有设备 | 515、516 |
 | 205 | message.hidden | `MessageHidden { cid, repeated seq }` | 本人所有设备 | 203（scope=SELF） |
@@ -277,9 +278,8 @@ message Event {
 | 30009 | 群主不能退群，请先转让群主 |
 | 30010 | 不能对自己执行该操作 |
 | 30011 | 用户不存在 |
-| **40xxx 关系** | |
-| 40012 | 好友关系已解除，无法发送消息（业务服务器删除了好友关系；客户端提示「对方已不是你的好友」） |
-| 40013 | 业务服务器拒绝本次发送（首次发消息回调返回拒绝，或回调返回的其他业务码） |
+| **40xxx 预留** | |
+| 40001~40013 | 原好友关系相关错误码，已废弃，编号保留不复用 |
 | **50xxx 内容审核（预留）** | |
 | 50001 | 内容违规，发送失败（本期不会返回） |
 | **60xxx 权限** | |
@@ -371,7 +371,6 @@ message Event {
 | unread_count | uint32 | = msg_count − read_msg_index（服务端计算后返回，方便使用） |
 | peer_read_seq | uint64 | 单聊：对方已读到的 seq |
 | clear_seq | uint64 | |
-| friend_deleted | bool | 单聊：好友关系已被业务服务器解除（见 [friend.md](friend.md) §3）。为 true 时双方都不能发送消息 |
 | pinned / pinned_at / muted | | 本人的会话设置 |
 | my_role / my_muted_until | | 本人在群里的角色和禁言到期时间 |
 | last_msg | `Message` | 最后一条消息（seq 小于 start_seq 时为空） |
@@ -379,6 +378,8 @@ message Event {
 | extra | bytes | 群扩展字段 |
 
 ### 8.4 群组
+
+**CreateConversationReq**：`peer_uid`
 
 **GroupInfo**：`cid, name, avatar, notice, owner_uid, member_count, max_members, mute_all, invite_mode(1=所有成员 2=仅群主和群管理员), status, extra, created_at`
 
@@ -452,11 +453,9 @@ message Event {
 | POST | `/messages` | 以任意用户身份发送消息（单聊或群聊） |
 | POST | `/messages/recall` | 撤回 |
 | POST | `/messages/delete` | 对所有人删除 |
-| GET | `/conversations/{cid}` | 查询单个会话摘要（含 `friend_deleted`），供业务服务器对账 |
+| GET | `/conversations/{cid}` | 查询单个会话摘要，供业务服务器对账 |
 | GET | `/conversations/{cid}/messages` | 查询会话消息（分页） |
-| POST | `/conversations` | 预创建单聊会话（如加好友后；幂等，已存在则返回现有会话） |
-| POST | `/conversations/{cid}/unfriend` | 业务服务器删除好友后通知 IM：标记该单聊为「好友关系已解除」，双方后续发消息被拦截（返回 40012） |
-| POST | `/conversations/{cid}/refriend` | 业务服务器重新确认好友关系：解除拦截 |
+| POST | `/conversations` | 创建会话（单聊或群聊），幂等。业务侧用于加好友后建会话、批量迁移等，见 [conversation.md](conversation.md) |
 | POST | `/notices` | 发送系统通知 |
 | POST | `/groups` | 建群 |
 | PUT / DELETE | `/groups/{cid}` | 修改 / 解散 |
@@ -468,58 +467,6 @@ message Event {
 服务端推送给业务服务器，带签名，失败指数退避重试。事件列表：
 `message.new`、`message.recalled`、`message.deleted`、`group.created`、`group.dismissed`、`member.added`、`member.removed`。可以在配置中按事件订阅。
 
-### 11.3 首次发消息回调（IM → 业务服务器）
-
-`SEND_MSG` 的目标单聊会话不存在时（双方从未有过会话），IM 需要业务服务器决定是否允许创建。由配置 `single_chat.callback_on_first_message` 控制，默认 `false`；开启时必须同时配置 `single_chat.callback_url` 和 `single_chat.callback_secret`，否则服务启动失败。
-
-**请求**
-
-```
-POST {single_chat.callback_url}
-Content-Type: application/json
-X-Im-Signature: HMAC-SHA256(secret, timestamp + body)
-X-Im-Timestamp: 1700000000
-
-{
-  "from_uid": "u1001",
-  "to_uid": "u1002",
-  "cid": "s:u1001:u1002",
-  "client_msg_id": "...",
-  "msg_type": 1,
-  "request_id": "..."      // IM 生成，用于排查
-}
-```
-
-**响应（5 秒超时）**
-
-```json
-{ "allow": true }                       // 允许创建会话
-{ "allow": false, "code": 40013, "msg": "不是好友" }   // 拒绝，IM 原样把 code 返回给客户端
-```
-
-| 情况 | IM 行为 |
-|---|---|
-| `allow=true` | 创建 `channels` 行和双方 `user_conversations`（`friend_deleted=0`），正常发送消息 |
-| `allow=false` | 不创建任何数据，返回业务服务器给的 code（默认 40013） |
-| 超时 / 网络错误 / 5xx | 按配置 `single_chat.callback_fail_open` 处理：`true` 放行（创建会话），`false` 拒绝（返回 10004）。默认 `false`，避免在业务未知时产生会话 |
-| 回调结果缓存 | 同一对用户 60 秒内只回调一次（无论允许还是拒绝），避免高频重试打爆业务服务器 |
-
-**首次发消息的完整判定顺序**
-
-```
-SEND_MSG
- ├─ cid 不是单聊？ → 走群聊校验
- ├─ channels 中已有该 cid？
- │    ├─ 有 → 检查 user_conversations.friend_deleted
- │    │        ├─ 0 → 正常发送
- │    │        └─ 1 → 返回 40012
- │    └─ 无 → 首次发消息判定（本节的回调）
- │             ├─ callback_on_first_message = false → 直接创建并发送
- │             └─ true → 回调业务服务器
- │                       ├─ allow → 创建并发送
- │                       └─ deny  → 返回业务给的 code
- └─ 发送事务（分配 seq、写事件、写消息）
-```
 
 ---
 

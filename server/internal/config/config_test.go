@@ -100,24 +100,6 @@ func TestEnvOverridesFile(t *testing.T) {
 	}
 }
 
-func TestValidateCallbackRequiresURL(t *testing.T) {
-	cfg := Default()
-	cfg.MySQL.DSN = "dsn"
-	cfg.JWT.PrivateKey = "a"
-	cfg.JWT.PublicKey = "b"
-	cfg.SingleChat.CallbackOnFirstMessage = true
-	cfg.SingleChat.CallbackURL = ""
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("开启首次发消息回调但没有 URL 时应校验失败")
-	}
-
-	cfg.SingleChat.CallbackURL = "https://example.com/cb"
-	cfg.SingleChat.CallbackSecret = "secret"
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("补齐回调配置后应合法: %v", err)
-	}
-}
-
 func TestDurationRoundTrip(t *testing.T) {
 	var d Duration
 	if err := d.UnmarshalJSON([]byte(`"90s"`)); err != nil {

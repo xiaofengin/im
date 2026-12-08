@@ -1,7 +1,7 @@
 # 数据库设计
 
 > 版本：v0.4（与 [PLAN.md](../PLAN.md) v0.4 对应）
-> 相关文档：[protocol.md](protocol.md) · [client-api.md](client-api.md) · [friend.md](friend.md)
+> 相关文档：[protocol.md](protocol.md) · [client-api.md](client-api.md) · [conversation.md](conversation.md)
 
 包含三部分：服务端 MySQL 表（§2）、Redis（§3）、客户端 SDK 本地 SQLite 表（§4）。数据保留规则见 §5。
 
@@ -178,7 +178,7 @@ CREATE TABLE channels (
 );
 ```
 
-- 单聊会话在第一次发消息时创建（`INSERT ... ON DUPLICATE KEY UPDATE`），两个用户各写一行 `user_conversations`。单聊的 `create_req_id` 必须写 **NULL**，`member_count` 写 2。
+- 单聊会话通过 `CREATE_CONVERSATION`（cmd 501）或 REST `POST /conversations` 创建，不会在发消息时自动创建。单聊的 `create_req_id` 写 **NULL**，`member_count` 写 2。
 - 单聊不写 `channel_members`，成员就是 cid 中的两个 uid。
 - **为什么 create_req_id 必须可空**：唯一索引 `uk_create_req(owner_uid, create_req_id)` 对空串 `''` 也生效，如果单聊都用 `''`，创建第二个单聊时就会与第一条冲突，`ON DUPLICATE KEY UPDATE` 会错误地更新到别人的会话。MySQL 的唯一索引允许多个 NULL，因此单聊写 NULL 即可互不冲突。
 - 建群时客户端提供 `create_req_id` 则写入（同一创建者重复提交只会建一个群）；不提供则写 NULL（不做幂等保护）。
@@ -214,7 +214,6 @@ CREATE TABLE user_conversations (
   peer_uid        VARCHAR(64)  NOT NULL DEFAULT '' COLLATE utf8mb4_bin COMMENT '单聊对方',
   joined_seq      BIGINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '可见起点（入群时的 seq；单聊为 1）',
   left_seq        BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0=仍在会话；>0=离开时的 seq，可见终点',
-  friend_deleted  TINYINT      NOT NULL DEFAULT 0 COMMENT '1=业务服务器已删除好友关系，双方发消息都拦截',
   clear_seq       BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '清空聊天记录时的 seq',
   read_seq        BIGINT UNSIGNED NOT NULL DEFAULT 0,
   read_msg_index  BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '已读到的 msg_count 位置',
@@ -244,36 +243,37 @@ CREATE TABLE user_conversations (
 
 **清空历史时的已读**：`CLEAR_HISTORY` 同时把 `read_seq = max_seq`、`read_msg_index = msg_count`，否则清空后未读数仍然非零。
 
-**单聊会话的创建与好友校验（见 [friend.md](friend.md) §2~§3）**
+**会话必须先创建（参考 Stream Chat，见 [conversation.md](conversation.md)）**
 
-单聊会话有两种产生路径：
+会话不会随第一条消息自动创建。两个产生途径：
 
-1. **预创建**：业务服务器调用 REST `POST /conversations` 提前创建（通常是加好友后），会话行的 `friend_deleted=0`。
-2. **首次发消息创建**：`SEND_MSG` 时 `channels` 中没有该 cid，则进入「首次发消息判定」：
-   - 如果配置 `single_chat.callback_on_first_message = true`（默认 false，业务模式建议开启）：同步回调业务服务器 `POST {single_chat.callback_url}`，由业务服务器判断双方是否允许会话
-     - 允许 → 创建会话和两行 `user_conversations`（`friend_deleted=0`），继续发送
-     - 拒绝 → 返回业务服务器给的 code（默认 `40013`），不创建会话
-   - 如果为 `false`：直接创建会话（允许任意陌生人聊天）
+1. **客户端创建**：`CREATE_CONVERSATION (cmd 501)` 携带 `peer_uid`，cid 按双方 uid 排序生成
+   （`s:{小uid}:{大uid}`），幂等。双方都写入 `user_conversations`，
+   `read_msg_index = channels.msg_count`（新会话通常为 0）。
+2. **业务服务器创建**：REST `POST /conversations`，用于加好友后建会话、
+   批量迁移等场景。
 
-**好友删除后发消息的拦截**
+`SEND_MSG` 时会话不存在直接返回 `30001`，不创建、不回调业务服务器。
+好友关系、拉黑等业务约束完全由业务侧通过「控制创建权」实现，IM 不感知。
 
-业务服务器删除好友时，调用 REST `POST /conversations/{cid}/unfriend`，服务端在同一事务中：
-
-```sql
-UPDATE user_conversations SET friend_deleted = 1, updated_at = ?
- WHERE cid = ? AND left_seq = 0;          -- 双方两行都置 1
-```
-
-`SEND_MSG` 的发送前校验链（PLAN.md §7.4）中增加一步 `FriendDeletedCheck`：
+**会话创建的事务**
 
 ```sql
-SELECT friend_deleted FROM user_conversations WHERE uid = ? AND cid = ?
+INSERT INTO channels (cid, type, member_count, ...)            -- type=1, member_count=2
+    VALUES (...) ON DUPLICATE KEY UPDATE cid = cid;           -- 幂等
+INSERT INTO user_conversations (uid, cid, peer_uid, read_seq, read_msg_index, ...)
+    VALUES (A, ...), (B, ...)                                  -- 双方各一行
+    ON DUPLICATE KEY UPDATE                                    -- 重新创建（此前 left_seq>0）
+        left_seq = 0,
+        joined_seq = 0,                                        -- 由上层传入新的入群/建会话事件 seq
+        read_msg_index = VALUES(read_msg_index);
 ```
 
-- `friend_deleted = 1` → 返回 `40012`「好友关系已解除，无法发送消息」，不写入任何数据
-- 业务服务器重新确认好友关系后，调用 `POST /conversations/{cid}/refriend` 把两行 `friend_deleted` 改回 0
+**单聊会话创建的事件**
 
-> 历史消息不受影响：`friend_deleted` 只拦截新的发送，双方的会话历史和已读状态保留。客户端仍然可以查看历史。
+创建本身也写入 `channel_events`（事件 110 `channel.created`，占用一个 seq），
+这样离线的一方上线后能通过 `SYNC_CHANNEL_EVENTS` 得知会话创建，
+与群聊的行为一致。
 
 **会话增量同步（cmd 302）**
 
@@ -432,7 +432,6 @@ CREATE TABLE conversations (
   read_seq        INTEGER NOT NULL DEFAULT 0,
   read_msg_index  INTEGER NOT NULL DEFAULT 0,
   peer_read_seq   INTEGER NOT NULL DEFAULT 0,
-  friend_deleted  INTEGER NOT NULL DEFAULT 0,
   clear_seq       INTEGER NOT NULL DEFAULT 0,
   pinned          INTEGER NOT NULL DEFAULT 0,
   pinned_at       INTEGER NOT NULL DEFAULT 0,

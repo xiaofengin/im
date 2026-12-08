@@ -11,7 +11,7 @@ Go 服务端 + 多端 SDK（iOS / Android / Flutter）的即时通信系统。
 | [docs/design/database.md](docs/design/database.md) | 数据库表结构、Redis、客户端 SQLite |
 | [docs/design/client-api.md](docs/design/client-api.md) | 客户端 SDK API |
 | [docs/design/offline-recovery.md](docs/design/offline-recovery.md) | 离线消息恢复逻辑 |
-| [docs/design/friend.md](docs/design/friend.md) | 好友关系与业务服务器集成 |
+| [docs/design/conversation.md](docs/design/conversation.md) | 会话创建方案（参考 Stream，聊天前必须先创建会话） |
 
 ## 目录
 

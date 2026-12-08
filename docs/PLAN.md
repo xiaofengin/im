@@ -1,6 +1,6 @@
 # IM 系统编程计划（Go 服务端 + 多端 SDK）
 
-> 版本：v0.4（协议、数据模型、离线恢复一致性修订）
+> 版本：v0.5（移除好友逻辑，改为 Stream 式「先创建会话再聊天」）
 > 日期：2026-12-07
 > 状态：草案。§0 决策已确认；请重点审核 §9 开发阶段计划、§14 排期和 §16 AI 协作开发方式
 
@@ -8,6 +8,7 @@
 
 | 版本 | 修改内容 |
 |---|---|
+| v0.5 | 好友逻辑全部移除（含首次发消息回调、好友删除拦截、friend_deleted 字段、40012/40013 错误码、single_chat 配置）：改为参考 Stream Chat 的「聊天前必须先创建会话」（cmd 501 / REST POST /conversations），会话不存在发送返回 30001；详见 design/conversation.md，原 friend.md 删除 |
 | v0.4 | 移除好友系统与拉黑（改为业务服务器管理，IM 只做首次发消息回调与删除好友拦截）；移除发件箱（断线发送立即失败）；修正 seq 截断判定、隐藏消息过滤破坏 seq 连续性、`create_req_id` 唯一键冲突、新成员已读初始化等设计缺陷；统一 cid 格式、事件码与章节编号 |
 | v0.3 | 协议、数据库、客户端 API、好友方案、离线恢复五份详细设计定稿 |
 | v0.2 | D1 改为单机 / 云托管 K8s 两种部署形态，服务端改为单二进制按角色启动（新增 §2.4）；D5 取消云端搜索（删除 ES 和 indexer，原 P10 改为数据保留）；D8 改为按端类型（移动 / PC / Web）配置同时在线数量；D9 改为可配置保留期，默认 1 年（新增 §6.4）；D14 改为 1 人 + AI 编写代码，重排 §9、§14，新增 §16；去掉多租户（删除 `app_id` 预留字段） |
@@ -78,7 +79,7 @@
 | 多端 | 按端类型（移动 / PC / Web）配置同时在线数量、消息与状态同步、超出时踢下线 |
 | 搜索 | 本地全文搜索（SQLite FTS5），只能搜索已同步到本机的消息 |
 | 安全审核 | 预留接口，本期不实现 |
-| 关系 | **IM 不实现好友系统**，好友关系由业务服务器管理。IM 只做两件事：首次发消息回调业务服务器判定；业务服务器删好友后拦截发送 |
+| 会话创建 | **聊天前必须先创建会话**（参考 Stream Chat 的 channel.create）：客户端 `CREATE_CONVERSATION`（cmd 501）或业务服务器 REST `POST /conversations`；未创建的会话发送返回 30001。好友、拉黑等业务约束由业务侧通过控制创建权实现，IM 不感知 |
 | 权限 | user / admin 两级，群内有群主 / 管理员 / 成员三种角色 |
 | 推送 | APNs、FCM、国内厂商通道、角标 |
 | 开放能力 | 服务端 REST API、Webhook、文件上传签名 |
@@ -97,7 +98,7 @@
 - 单机形态的高可用（需要高可用时使用 K8s 形态）
 - 冷数据归档（超过保留期的数据直接清理，见 D9）
 - 聊天室（用户确认裁剪，后续单独立项）
-- 好友系统（好友关系、好友申请、黑名单）：IM 不实现，由业务服务器管理；IM 只做首次发消息回调和删除好友后拦截
+- 好友系统（好友关系、好友申请、黑名单）：IM 不实现，由业务服务器管理；通过「谁有权创建会话」控制谁能聊天（见 design/conversation.md）
 - 合并转发、引用回复、表情回应、置顶消息、@ 提醒、输入中、在线状态、草稿、隐藏会话
 
 ### 1.3 非功能指标（验收标准）
@@ -198,7 +199,7 @@ im/
 │       ├── protocol.md            # 通信协议
 │       ├── database.md            # 数据库表结构
 │       ├── client-api.md          # 客户端 API
-│       ├── friend.md              # 好友关系集成（业务服务器对接）
+│       ├── conversation.md        # 会话创建方案（参考 Stream）
 │       └── offline-recovery.md    # 离线消息恢复逻辑
 ├── api/
 │   └── proto/
@@ -228,7 +229,7 @@ im/
 │   │   │   ├── read/              # 已读
 │   │   │   ├── fanout/            # 扩散投递
 │   │   │   └── channeltype/       # 频道类型配置
-│   │   ├── relation/              # 首次发消息回调、好友删除拦截
+│   │   ├── conversation/          # 会话创建（cmd 501、REST）
 │   │   ├── permission/            # 权限（user / admin / 群主 / 群管理员）
 │   │   ├── push/                  # 各推送通道适配器
 │   │   ├── retention/             # 数据保留与过期清理
@@ -350,7 +351,7 @@ make helm-package          打包 Helm Chart
 | 11xxx | 鉴权 |
 | 20xxx | 消息（不存在、超过撤回时限、内容过长） |
 | 30xxx | 频道 / 群组（不是成员、已解散、人数已满、被禁言） |
-| 40xxx | 关系（好友关系已解除、业务拒绝发送） |
+| 40xxx | 预留（原好友关系错误码，已废弃） |
 | 50xxx | 内容审核（预留，本期不返回） |
 | 60xxx | 权限 |
 
@@ -404,7 +405,7 @@ make helm-package          打包 Helm Chart
 | `user_events` | uid, seq, type, payload, created_at | PK(uid, seq) | uid |
 | `channels` | cid, type, name, avatar, notice, extra, owner_uid, member_count, max_members, mute_all, invite_mode, status, max_seq, min_seq, msg_count, last_msg_seq, last_msg_at, create_req_id | PK(cid) | cid |
 | `channel_members` | cid, uid, role, muted_until, inviter_uid, joined_seq, joined_at | PK(cid, uid)；IDX(uid) | cid |
-| `user_conversations` | uid, cid, conv_type, peer_uid, joined_seq, left_seq, friend_deleted, clear_seq, read_seq, read_msg_index, pinned, pinned_at, muted, created_at, updated_at | PK(uid, cid)；IDX(uid, updated_at) | uid |
+| `user_conversations` | uid, cid, conv_type, peer_uid, joined_seq, left_seq, clear_seq, read_seq, read_msg_index, pinned, pinned_at, muted, created_at, updated_at | PK(uid, cid)；IDX(uid, updated_at) | uid |
 | `channel_events` | cid, seq, type, operator_uid, payload, created_at | PK(cid, seq)；IDX(created_at) | cid |
 | `messages` | cid, seq, msg_id, client_msg_id, sender_uid, type, content, status, version, msg_index, edited_at, created_at, updated_at | PK(cid, seq)；UK(msg_id)；UK(cid, sender_uid, client_msg_id)；IDX(created_at) | cid |
 | `user_hidden_messages` | uid, cid, seq, created_at | PK(uid, cid, seq) | uid |
@@ -478,7 +479,7 @@ make helm-package          打包 Helm Chart
 ```
 1. 参数校验（长度、类型）
 2. 幂等检查：uk_client (cid, sender_uid, client_msg_id) 唯一索引，冲突时查出已有记录直接返回
-3. 发送前校验链：FirstMessageCheck → ChannelCheck → DisabledCheck → FriendDeletedCheck → MutedCheck → RateLimitCheck
+3. 发送前校验链：ChannelCheck（会话存在，不存在返回 30001）→ DisabledCheck → MutedCheck → RateLimitCheck
 4. MySQL 事务内分配 channel_seq（UPDATE channels SET max_seq = LAST_INSERT_ID(max_seq + 1)）
 5. 同事务写入 channel_events + messages + user_conversations（发送者已读推进）
 6. 返回 SEND_MSG 响应（seq, msg_id）
@@ -519,17 +520,15 @@ type Check interface {
 }
 
 // 默认检查链：
-// 0. FirstMessageCheck 单聊且 channels 中无该会话时：回调业务服务器判定是否允许创建
-//                      （见 friend.md §2、protocol.md §11.3）
-// 1. ChannelCheck    会话存在、状态正常、我是成员（或单聊对方）
+// 1. ChannelCheck    会话存在（不存在返回 30001，必须先创建，见 conversation.md）、
+//                    状态正常、我是成员（或单聊双方之一）
 // 2. DisabledCheck   users.status == 1（未被禁用）
-// 3. FriendDeletedCheck  单聊 user_conversations.friend_deleted == 0（40012）
-// 4. MutedCheck      channel_members.muted_until 未到期、mute_all == 0
-// 5. RateLimitCheck  频率限制
-// 6. ModerationCheck 预留：本期返回 nil，不执行任何操作
+// 3. MutedCheck      channel_members.muted_until 未到期、mute_all == 0
+// 4. RateLimitCheck  频率限制
+// 5. ModerationCheck 预留：本期返回 nil，不执行任何操作
 ```
 
-- 好友关系由业务服务器管理，IM 不存储、不校验；第 0、3 步是与业务系统的全部接触点。
+- 「谁能和谁聊天」由会话创建权决定：客户端入口只创建自己参与的会话，业务服务器可用 REST 任意创建。好友等业务约束完全在业务侧。
 
 审核接口（`ModerationCheck`）已预留，后续接入屏蔽词或第三方审核时只需实现 `Check` 接口并注册，不影响发送主链路。
 
@@ -799,16 +798,15 @@ func (c *Client) SearchLocal(reqPB []byte, cb Callback)
 ### P7 发送前校验、权限（第 15–17 周）
 
 > 内容审核（屏蔽词、异步审核、举报）本期不做，接口已在协议层预留（错误码 50xxx）。
-> IM 不实现好友系统，好友关系完全由业务服务器管理。详见 [friend.md](design/friend.md)。
+> 「谁能和谁聊天」由会话创建权控制（参考 Stream Chat），IM 不感知好友关系。详见 [conversation.md](design/conversation.md)。
 
 | 编号 | 任务 | 估时 | 依赖 | 说明 |
 |---|---|---|---|---|
-| P7-2 | 首次发消息回调：`FirstMessageCheck` 回调业务服务器，签名、超时、失败策略、60 秒结果缓存（protocol.md §11.3） | 2 | P3-5 | 必须逐行审核 |
+| P7-2 | 会话创建：`CREATE_CONVERSATION`（cmd 501，cid 按 uid 排序生成、幂等）+ REST `POST /conversations`；创建事件 110；重新创建（left_seq>0）的恢复逻辑 | 2 | P3-2、P3-5 | 必须逐行审核 |
 | P7-3 | 权限：user / admin 两级 + 群主 / 群管理员 / 成员；默认策略；缓存 | 2.5 | P3-2 | |
-| P7-4 | 好友删除拦截：`FriendDeletedCheck` + REST `POST /conversations/{cid}/unfriend`、`/refriend`、`POST /conversations` 预创建；`Conversation.friend_deleted` 字段下发 | 1.5 | P3-5 | 必须逐行审核 |
 | P7-5 | 禁用账号检查（users.status）、禁言检查（channel_members.muted_until、mute_all） | 1.5 | P7-3 | |
 | P7-6 | 频率限制 | 1 | P7-3 | |
-| P7-12 | SDK：错误码处理（40012 提示「对方已不是你的好友」、40013 业务拒绝） | 1 | P4 | |
+| P7-12 | SDK：`CreateConversation` 接口、30001 错误处理（引导先创建会话） | 1 | P4 | |
 | P7-13 | 测试 | 2 | 以上 | |
 
 ---
@@ -870,7 +868,7 @@ func (c *Client) SearchLocal(reqPB []byte, cb Callback)
 | 编号 | 任务 | 估时 | 依赖 | 说明 |
 |---|---|---|---|---|
 | P12-1 | API 服务骨架：服务端鉴权（API Key + 签名）、限流、OpenAPI 文档 | 1.5 | P1 | |
-| P12-2 | 服务端 API：签发用户 token、导入 / 更新用户、代发消息、建群、管理成员、查询消息、查询会话 | 3 | P12-1 | 复用 Logic 的同一套处理器（gRPC 调用）；会话预创建和好友通知在 P7-4 实现 |
+| P12-2 | 服务端 API：签发用户 token、导入 / 更新用户、代发消息、建群、管理成员、查询消息、查询会话 | 3 | P12-1 | 复用 Logic 的同一套处理器（gRPC 调用）；会话创建处理器与 cmd 501 共用（P7-2） |
 | P12-3 | Webhook 服务：订阅配置、HMAC 签名、指数退避重试、死信记录 | 2 | P3-13 | |
 | P12-4 | 文件上传：预签名 URL（分片上传、断点续传）、文件类型和大小限制、缩略图生成（图片） | 2 | D4 | |
 | P12-5 | SDK：上传接口（进度回调、取消、失败重试），消息发送前自动上传附件 | 2.5 | P4 | |
@@ -1062,7 +1060,7 @@ func (c *Client) SearchLocal(reqPB []byte, cb Callback)
 | 重连状态机与恢复流程 | P4-3 ~ P4-6、P4-13 |
 | 发送串行与失败处理（无发件箱） | P4-10 |
 | 权限与发送前校验 | P7-3、P7-5 |
-| 首次发消息回调与好友删除拦截 | P7-2、P7-4 |
+| 会话创建与幂等（cmd 501、REST） | P7-2 |
 | 数据清理（删除操作） | P10-2 |
 
 其余代码以自动化测试为主，你抽查即可。

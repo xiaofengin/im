@@ -1,7 +1,7 @@
 # 客户端 API
 
 > 版本：v0.4（与 [PLAN.md](../PLAN.md) v0.4 对应）
-> 相关文档：[protocol.md](protocol.md) · [database.md](database.md) · [friend.md](friend.md)（好友关系集成） · [offline-recovery.md](offline-recovery.md)
+> 相关文档：[protocol.md](protocol.md) · [database.md](database.md) · [conversation.md](conversation.md)（会话创建） · [offline-recovery.md](offline-recovery.md)
 >
 > **三端 API 完全同名同签名**：Go Core（gomobile 导出）、Swift 封装、Kotlin 封装、Flutter Dart API。本文档以 Go Core 导出接口为基准，原生封装层只做语言习惯的适配（async/await、Flow 等）。
 
@@ -190,7 +190,16 @@ func (c *Client) GetReadReceipt(cid string, seq uint64, callback Callback)
 // 返回 {read_count, unread_count, read_uids[]}；群成员超过配置阈值时 read_uids 为空，只返回人数
 ```
 
-### 2.4 会话设置
+### 2.4 会话创建（参考 Stream 的 channel.create）
+
+```go
+// 创建单聊会话（聊天前必须先创建，见 conversation.md）
+// 幂等：同一对用户的重复创建返回已有会话
+// 错误：30010 不能对自己创建、30011 用户不存在
+func (c *Client) CreateConversation(peerUID string, callback Callback)
+```
+
+### 2.5 会话设置
 
 ```go
 // 置顶 / 取消置顶
@@ -200,7 +209,7 @@ func (c *Client) SetConversationPinned(cid string, pinned bool, callback Callbac
 func (c *Client) SetConversationMuted(cid string, muted bool, callback Callback)
 ```
 
-### 2.5 群组管理
+### 2.6 群组管理
 
 ```go
 // 创建群聊
@@ -249,7 +258,7 @@ func (c *Client) GetGroup(cid string, callback Callback)
 func (c *Client) GetMembers(cid string, cursor string, limit int, callback Callback)
 ```
 
-### 2.6 用户与设置
+### 2.7 用户与设置
 
 ```go
 // 批量获取用户公开资料
@@ -272,7 +281,7 @@ type GetUploadURLRequest struct {
 }
 ```
 
-### 2.7 本地搜索
+### 2.8 本地搜索
 
 ```go
 // 本地全文搜索（只搜索已同步到本机的消息）
@@ -289,7 +298,7 @@ type SearchLocalReq struct {
 }
 ```
 
-### 2.8 自定义信令（预留）
+### 2.9 自定义信令（预留）
 
 ```go
 // 透传给目标在线用户（不存储、不保证送达）
@@ -316,7 +325,7 @@ type CustomSignalReq struct {
 | 103 | message.recalled | 更新本地消息的 status=2、清空 content |
 | 104 | message.deleted | 从本地删除这些消息 |
 | 201 | conversation.read | 更新本人该会话的 read_seq（自己其他端已读，本端未读数清零） |
-| 202 | conversation.settings | 更新置顶、免打扰；`friend_deleted` 变化时更新会话状态（UI 提示「对方已不是你的好友」） |
+| 202 | conversation.settings | 更新置顶、免打扰 |
 | 203 | conversation.cleared | 清空该会话的本地消息，更新 clear_seq |
 | 204 | conversation.left | 标记会话已退出（被移除或主动退群），不再出现在会话列表 |
 | 205 | message.hidden | 本地隐藏这些消息（仅自己删除） |
@@ -417,7 +426,7 @@ final resp = await client.sendMessage(req);
 |---|---|
 | 网络错误（本地码 1001/1002） | 自动重试（连接恢复后）；如果请求已发出但未收到响应，SDK 自动重发（幂等键保证不重复） |
 | 服务端返回 10006（服务繁忙） | 指数退避重试，最多 3 次 |
-| 服务端返回业务错误（如 40012 好友关系已解除、40013 业务服务器拒绝发送） | 不重试，直接回调 OnError，并把消息标记为发送失败 |
+| 服务端返回业务错误（如 30001 会话不存在、30002 不是成员） | 不重试，直接回调 OnError，并把消息标记为发送失败；30001 时客户端可引导用户先发起会话 |
 | 发送消息时连接断开（无连接） | 不排队、不落发件箱，立即回调 `OnError(1001, "网络不可用")`，消息标记为发送失败，由 UI 提示用户重试 |
 | 请求已发出但连接中断 | 结果未知：SDK 标为「发送中」，重连后**不自动重发**，由调用方决定是否用同一 `client_msg_id` 重试（服务端幂等，不会重复） |
 | 请求超时（10 秒无响应） | 本地码 1002；可重试的请求自动重试 |
