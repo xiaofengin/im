@@ -39,6 +39,7 @@
     "issuer": "im",
     "private_key": "deploy/dev/keys/jwt_private.pem",
     "public_key": "deploy/dev/keys/jwt_public.pem",
+    "public_keys": [],
     "access_ttl": "24h"
   },
   "snowflake": {

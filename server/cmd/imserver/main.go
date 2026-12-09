@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/xiaofeng/im/server/internal/app"
+	"github.com/xiaofeng/im/server/internal/auth"
 	"github.com/xiaofeng/im/server/internal/config"
 	"github.com/xiaofeng/im/server/pkg/logx"
 	"github.com/xiaofeng/im/server/pkg/metrics"
@@ -121,6 +122,13 @@ func run() error {
 		_ = traceShutdown(shutdownCtx)
 	}()
 
+	// 预先加载 JWT 密钥：密钥缺失或公私钥不匹配要在启动期失败，
+	// 而不是等第一个客户端连上来才发现所有鉴权都失败。
+	jwtKeys, err := auth.New(auth.FromConfig(cfg.JWT))
+	if err != nil {
+		return err
+	}
+
 	roleNames, err := app.ParseRoles(*rolesSpec)
 	if err != nil {
 		return err
@@ -130,6 +138,7 @@ func run() error {
 		Cfg:     cfg,
 		Log:     log,
 		Version: version.Version,
+		Auth:    jwtKeys,
 	}
 
 	roles, err := app.Resolve(roleNames, deps)

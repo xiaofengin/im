@@ -117,9 +117,12 @@ type EtcdConfig struct {
 
 // JWTConfig 是 token 签发与校验配置。
 type JWTConfig struct {
-	Issuer     string   `json:"issuer"`
-	PrivateKey string   `json:"private_key"` // PEM 文件路径（ES256）
-	PublicKey  string   `json:"public_key"`  // PEM 文件路径
+	Issuer     string `json:"issuer"`
+	PrivateKey string `json:"private_key"` // PEM 文件路径（ES256）
+	PublicKey  string `json:"public_key"`  // PEM 文件路径
+	// PublicKeys 是轮换期额外保留的旧公钥，用于继续验证旧 token。
+	// 旧 token 全部过期（≥ access_ttl）后即可删除。
+	PublicKeys []string `json:"public_keys"`
 	AccessTTL  Duration `json:"access_ttl"`
 }
 
@@ -353,6 +356,14 @@ func (c *Config) Validate() error {
 	}
 	if c.JWT.PrivateKey == "" || c.JWT.PublicKey == "" {
 		errs = append(errs, "jwt.private_key 与 jwt.public_key 不能为空")
+	}
+	for i, p := range c.JWT.PublicKeys {
+		if p == "" {
+			errs = append(errs, fmt.Sprintf("jwt.public_keys[%d] 不能为空", i))
+		}
+	}
+	if c.JWT.AccessTTL <= 0 {
+		errs = append(errs, "jwt.access_ttl 必须大于 0")
 	}
 	if c.Server.ShutdownTimeout <= 0 {
 		errs = append(errs, "server.shutdown_timeout 必须大于 0")

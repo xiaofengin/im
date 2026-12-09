@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xiaofeng/im/server/internal/auth"
 	"github.com/xiaofeng/im/server/internal/config"
 )
 
@@ -34,6 +35,8 @@ type Deps struct {
 	Cfg     *config.Config
 	Log     *slog.Logger
 	Version string
+	// Auth 是 JWT 签验器。网关用它校验每一条连接，API 角色用它签发 token。
+	Auth *auth.Keys
 }
 
 // Constructor 根据依赖构造角色。

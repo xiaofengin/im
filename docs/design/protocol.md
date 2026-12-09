@@ -1,6 +1,6 @@
 # 通信协议
 
-> 版本：v0.4（与 [PLAN.md](../PLAN.md) v0.4 对应）
+> 版本：v0.5（与 [PLAN.md](../PLAN.md) v0.5 对应；v0.5 补充 §7.1 token 与密钥轮换）
 > 相关文档：[database.md](database.md)（表结构）· [client-api.md](client-api.md)（客户端 API）· [conversation.md](conversation.md)（会话创建，参考 Stream）
 
 ---
@@ -284,6 +284,35 @@ message Event {
 | 50001 | 内容违规，发送失败（本期不会返回） |
 | **60xxx 权限** | |
 | 60001 | 需要管理员权限 |
+
+### 7.1 token（JWT）
+
+token 由业务服务器通过 REST `POST /users/{uid}/token` 签发，客户端在 AUTH 帧里原样提交。
+
+- 算法：**ES256**（ECDSA P-256）。网关只持有公钥，无法伪造 token；拒绝 `alg=none` 与 HS*。
+- 头部携带 `kid`（公钥 SHA-256 缩略的前 128 位，base64url），用于密钥轮换。
+- 载荷：
+
+| 字段 | 说明 |
+|---|---|
+| `uid` | 用户 ID，与 `sub` 相同 |
+| `tv` | `token_version`，与 `users.token_version` 比对；该值 +1 即让该用户所有旧 token 失效 |
+| `role` | `user` / `admin` |
+| `iss` / `iat` / `nbf` / `exp` | 标准声明；`exp` 必填，`nbf` 允许客户端时钟慢 30 秒 |
+
+- 有效期默认 `jwt.access_ttl`（24h），由 REST 签发时可覆盖。
+- **不放 `device_id`**：设备信息由 AUTH 帧上传，token 不绑定设备，换设备无需重新登录；
+  同类端数量限制由网关按 D8 策略执行。
+- 校验失败统一关闭 4001：`exp` 过期返回 11002，其余（签名、kid、iss、字段缺失）返回 11001。
+
+**密钥轮换**（不重启、不踢人）：
+
+1. 生成新密钥对，`jwt.private_key` / `jwt.public_key` 指向新密钥；
+2. 旧公钥加入 `jwt.public_keys`；
+3. 新 token 用新 `kid` 签发，旧 token 按 `kid` 用旧公钥验签，继续有效；
+4. 等 `≥ access_ttl` 后，旧 token 全部过期，从 `jwt.public_keys` 移除旧公钥。
+
+同一时刻可以保留多把旧公钥，支持连续多次轮换。
 
 ---
 
