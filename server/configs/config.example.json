@@ -68,9 +68,8 @@
     "batch_pause": "50ms"
   },
   "multi_device": {
-    "mobile": 1,
-    "pc": 1,
-    "web": 3,
+    "limits": { "mobile": 1, "pc": 1, "web": 3 },
+    "mode": "kick",
     "platform_class": {
       "1": "mobile",
       "2": "mobile",
@@ -87,6 +86,8 @@
     "proto_version": 1,
     "idle_timeout": "90s",
     "sweep_interval": "15s",
+    "route_ttl": "180s",
+    "route_renew_interval": "60s",
     "client": {
       "recall_window_sec": 120,
       "edit_window_sec": 900,

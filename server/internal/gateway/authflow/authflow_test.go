@@ -16,6 +16,7 @@ import (
 	"github.com/xiaofeng/im/server/internal/auth"
 	"github.com/xiaofeng/im/server/internal/gateway/authflow"
 	"github.com/xiaofeng/im/server/internal/gateway/conn"
+	"github.com/xiaofeng/im/server/pkg/errs"
 )
 
 // stubConn 记录 Send 的帧和 Close 的码。
@@ -413,4 +414,84 @@ func (a *atomicInt) Load() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.v
+}
+
+// OnAuthenticated 在 Meta 写入后、AuthResp 之前调用。
+func TestOnAuthenticatedHook(t *testing.T) {
+	env := newTestEnv(t)
+	cfg := testConfig()
+	var called atomicInt
+	cfg.OnAuthenticated = func(_ context.Context, c conn.Conn) error {
+		if got := c.Meta().UID; got != "u1" {
+			t.Errorf("钩子里 Meta.UID = %q, want u1", got)
+		}
+		called.Add(1)
+		return nil
+	}
+	f, err := authflow.New(env.keys, nil, cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &stubConn{}
+	h := f.Handler(c, func(context.Context, conn.Conn, *framev1.Frame) error { return nil })
+
+	if err := h(context.Background(), c, authFrame(t, env.token(t, "u1"), 1)); err != nil {
+		t.Fatal(err)
+	}
+	if called.Load() != 1 {
+		t.Fatalf("钩子调用 %d 次, want 1", called.Load())
+	}
+	if resp := c.lastSent(); resp == nil || resp.Code != 0 {
+		t.Fatalf("鉴权应成功, resp=%+v", resp)
+	}
+}
+
+// 钩子拒绝登录（例如同类端超限）：回 11006，关闭 4002，不发 AuthResp。
+func TestOnAuthenticatedHookReject(t *testing.T) {
+	env := newTestEnv(t)
+	cfg := testConfig()
+	cfg.OnAuthenticated = func(context.Context, conn.Conn) error {
+		return errs.New(commonv1.Code_CODE_DEVICE_LIMIT, "同类端在线设备数已达上限（mobile）")
+	}
+	f, _ := authflow.New(env.keys, nil, cfg, nil)
+	c := &stubConn{}
+	h := f.Handler(c, func(context.Context, conn.Conn, *framev1.Frame) error { return nil })
+
+	if err := h(context.Background(), c, authFrame(t, env.token(t, "u1"), 1)); err != nil {
+		t.Fatal(err)
+	}
+	resp := c.lastSent()
+	if resp == nil || resp.Code != int32(commonv1.Code_CODE_DEVICE_LIMIT) {
+		t.Fatalf("响应 = %+v, want 11006", resp)
+	}
+	if len(resp.Body) != 0 {
+		t.Error("拒绝登录不应回 AuthResp")
+	}
+	if c.closeCode != 4002 {
+		t.Errorf("closeCode = %d, want 4002", c.closeCode)
+	}
+}
+
+// 非 *errs.Error 一律按内部错误处理，不泄漏底层信息。
+func TestOnAuthenticatedHookInternalError(t *testing.T) {
+	env := newTestEnv(t)
+	cfg := testConfig()
+	cfg.OnAuthenticated = func(context.Context, conn.Conn) error {
+		return errors.New("redis exploded")
+	}
+	f, _ := authflow.New(env.keys, nil, cfg, nil)
+	c := &stubConn{}
+	h := f.Handler(c, func(context.Context, conn.Conn, *framev1.Frame) error { return nil })
+
+	h(context.Background(), c, authFrame(t, env.token(t, "u1"), 1))
+	resp := c.lastSent()
+	if resp == nil || resp.Code != int32(commonv1.Code_CODE_INTERNAL_ERROR) {
+		t.Fatalf("响应 = %+v, want 10001", resp)
+	}
+	if resp.Msg != "服务内部错误" {
+		t.Errorf("msg = %q, 不应泄漏内部错误", resp.Msg)
+	}
+	if c.closeCode != 1001 {
+		t.Errorf("closeCode = %d, want 1001", c.closeCode)
+	}
 }

@@ -174,12 +174,18 @@ type RetentionRule struct {
 	MaxMessages int64 `json:"max_messages"`
 }
 
-// MultiDeviceConfig 是各端类别的同时在线数量。0 表示不限制。
+// MultiDeviceConfig 是多端登录策略（见 PLAN D8）。
+//
+// 端类型不写死在代码里：Limits 的 key 就是端类型名，PlatformClass 把
+// platform 数值映射过去。新增端类型（例如让 Pad 独立于手机）只需改配置。
 type MultiDeviceConfig struct {
-	Mobile int `json:"mobile"`
-	PC     int `json:"pc"`
-	Web    int `json:"web"`
-	// PlatformClass 把 platform 数值映射到 device_class，默认见 Default()。
+	// Limits 是各端类型的同时在线数量上限，0 表示不限制。
+	// 默认 mobile=1、pc=1、web=3。
+	Limits map[string]int `json:"limits"`
+	// Mode 是超限策略："kick"（默认，踢掉该类最早登录的设备，关闭码 4002）
+	// 或 "reject"（拒绝新登录，回错误码 11006 并关闭 4002）。
+	Mode string `json:"mode"`
+	// PlatformClass 把 platform 数值（字符串形式）映射到端类型，默认见 Default()。
 	PlatformClass map[string]string `json:"platform_class"`
 }
 
@@ -198,6 +204,12 @@ type GatewayConfig struct {
 	// SweepInterval 是心跳扫描周期。默认 15s：空闲检测的实际精度为
 	// IdleTimeout + SweepInterval。
 	SweepInterval Duration `json:"sweep_interval"`
+	// RouteTTL 是 Redis 路由键的过期时间。网关异常退出后，它的路由最长
+	// 残留 RouteTTL；存活网关按 RouteRenewInterval 续期。默认 180s。
+	RouteTTL Duration `json:"route_ttl"`
+	// RouteRenewInterval 是路由 TTL 续期周期，必须显著小于 RouteTTL，
+	// 留出至少两次续期机会。默认 60s。
+	RouteRenewInterval Duration `json:"route_renew_interval"`
 	// Client 是 AUTH 响应里下发给客户端的配置。
 	Client GatewayClientConfig `json:"client"`
 }
@@ -261,9 +273,12 @@ func Default() *Config {
 			BatchPause:     Duration(50 * time.Millisecond),
 		},
 		MultiDevice: MultiDeviceConfig{
-			Mobile: 1,
-			PC:     1,
-			Web:    3,
+			Limits: map[string]int{
+				"mobile": 1,
+				"pc":     1,
+				"web":    3,
+			},
+			Mode: "kick",
 			PlatformClass: map[string]string{
 				"1": "mobile", // iOS
 				"2": "mobile", // Android
@@ -275,11 +290,13 @@ func Default() *Config {
 			},
 		},
 		Gateway: GatewayConfig{
-			AuthTimeout:   Duration(5 * time.Second),
-			HeartbeatSec:  30,
-			ProtoVersion:  1,
-			IdleTimeout:   Duration(90 * time.Second),
-			SweepInterval: Duration(15 * time.Second),
+			AuthTimeout:        Duration(5 * time.Second),
+			HeartbeatSec:       30,
+			ProtoVersion:       1,
+			IdleTimeout:        Duration(90 * time.Second),
+			SweepInterval:      Duration(15 * time.Second),
+			RouteTTL:           Duration(180 * time.Second),
+			RouteRenewInterval: Duration(60 * time.Second),
 			Client: GatewayClientConfig{
 				RecallWindowSec:        120,
 				EditWindowSec:          900,
@@ -435,8 +452,36 @@ func (c *Config) Validate() error {
 	if c.Gateway.SweepInterval <= 0 {
 		errs = append(errs, "gateway.sweep_interval 必须大于 0")
 	}
+	if c.Gateway.RouteTTL <= 0 {
+		errs = append(errs, "gateway.route_ttl 必须大于 0")
+	}
+	if c.Gateway.RouteRenewInterval <= 0 {
+		errs = append(errs, "gateway.route_renew_interval 必须大于 0")
+	}
+	if c.Gateway.RouteTTL > 0 && c.Gateway.RouteRenewInterval >= c.Gateway.RouteTTL {
+		errs = append(errs, "gateway.route_renew_interval 必须小于 gateway.route_ttl")
+	}
 	if c.Gateway.Client.TextMaxLen == 0 {
 		errs = append(errs, "gateway.client.text_max_len 不能为 0")
+	}
+
+	switch c.MultiDevice.Mode {
+	case "", "kick", "reject":
+	default:
+		errs = append(errs, fmt.Sprintf("multi_device.mode 必须是 kick 或 reject，实际 %q", c.MultiDevice.Mode))
+	}
+	for class, limit := range c.MultiDevice.Limits {
+		if class == "" {
+			errs = append(errs, "multi_device.limits 的端类型名不能为空")
+		}
+		if limit < 0 {
+			errs = append(errs, fmt.Sprintf("multi_device.limits[%s] 不能为负数，实际 %d", class, limit))
+		}
+	}
+	for platform, class := range c.MultiDevice.PlatformClass {
+		if class == "" {
+			errs = append(errs, fmt.Sprintf("multi_device.platform_class[%s] 不能为空", platform))
+		}
 	}
 
 	if c.Observability.Metrics.Enabled && c.Observability.Metrics.Addr == "" {

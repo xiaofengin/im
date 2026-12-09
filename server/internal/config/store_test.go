@@ -81,7 +81,7 @@ func TestLoadStoreHotReload(t *testing.T) {
 		content := `{
 		  "mysql": {"dsn": "u:p@tcp(127.0.0.1:3306)/im"},
 		  "jwt": {"private_key": "a.pem", "public_key": "b.pem"},
-		  "multi_device": {"web": ` + itoa(conns) + `}
+		  "multi_device": {"limits": {"web": ` + itoa(conns) + `}}
 		}`
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -94,18 +94,18 @@ func TestLoadStoreHotReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got := s.Get().MultiDevice.Web; got != 3 {
+	if got := s.Get().MultiDevice.Limits["web"]; got != 3 {
 		t.Fatalf("初始 web = %d, want 3", got)
 	}
 
 	// 合法更新生效。
 	var seen atomic.Int64
-	s.OnChange(func(_, next *Config) { seen.Store(int64(next.MultiDevice.Web)) })
+	s.OnChange(func(_, next *Config) { seen.Store(int64(next.MultiDevice.Limits["web"])) })
 	write(8)
 	if err := s.Reload(); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Get().MultiDevice.Web; got != 8 {
+	if got := s.Get().MultiDevice.Limits["web"]; got != 8 {
 		t.Errorf("热更新后 web = %d, want 8", got)
 	}
 	if got := seen.Load(); got != 8 {
@@ -121,7 +121,7 @@ func TestLoadStoreHotReload(t *testing.T) {
 	if err := s.Reload(); err == nil {
 		t.Fatal("非法配置应使 Reload 失败")
 	}
-	if got := s.Get().MultiDevice.Web; got != 8 {
+	if got := s.Get().MultiDevice.Limits["web"]; got != 8 {
 		t.Errorf("校验失败后 web = %d, want 保留 8", got)
 	}
 }

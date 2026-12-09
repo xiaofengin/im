@@ -58,6 +58,13 @@ type Config struct {
 	HeartbeatSec uint32
 	// Client 原样下发给客户端（撤回/编辑时限、文本长度、full_push_threshold）。
 	Client *framev1.ClientConfig
+	// OnAuthenticated 在 token 校验通过、Meta 写入后、回 AUTH 响应前调用，
+	// 用于注册路由与执行多端策略（见 gateway/route）。返回 *errs.Error 时
+	// 按错误码映射关闭码：11006 → 4002、11003 → 4003、11004 → 4004，
+	// 其余鉴权错误 → 4001，非鉴权错误 → 1001（服务内部错误）。
+	// 路由注册的 Redis 故障由 route.Manager 内部 fail-open 处理，不会到这里。
+	// 为 nil 时跳过。
+	OnAuthenticated func(ctx context.Context, c conn.Conn) error
 	// Now 注入时钟，仅供测试。
 	Now func() time.Time
 }
@@ -183,6 +190,17 @@ func (f *Flow) authenticate(ctx context.Context, c conn.Conn, frame *framev1.Fra
 		Extra:      map[string]string{"role": string(claims.Role), "tv": itoa(claims.TokenVersion)},
 	})
 
+	// 注册路由与多端策略。必须在回 AuthResp 之前：拒绝登录时要回错误码
+	// （11006）而不是先告诉客户端登录成功。
+	if f.cfg.OnAuthenticated != nil {
+		if err := f.cfg.OnAuthenticated(ctx, c); err != nil {
+			code, closeCode, msg := authErrorInfo(err)
+			f.log.InfoContext(ctx, "鉴权后处理失败",
+				"conn", c.ID(), "uid", claims.UID, "code", int32(code), "err", err)
+			return fail(code, msg, closeCode)
+		}
+	}
+
 	resp := &framev1.AuthResp{
 		Uid:          claims.UID,
 		ServerTime:   f.cfg.Now().UnixMilli(),
@@ -199,6 +217,29 @@ func (f *Flow) authenticate(ctx context.Context, c conn.Conn, frame *framev1.Fra
 	f.log.InfoContext(ctx, "鉴权成功",
 		"conn", c.ID(), "uid", claims.UID, "device", req.DeviceId)
 	return true
+}
+
+// authErrorInfo 把鉴权后钩子的错误映射成（业务码，关闭码，文案）。
+// 非 *errs.Error 一律按内部错误处理，不把底层细节回给客户端。
+func authErrorInfo(err error) (commonv1.Code, int, string) {
+	var e *errs.Error
+	if !errors.As(err, &e) {
+		return commonv1.Code_CODE_INTERNAL_ERROR, 1001, "服务内部错误"
+	}
+	switch e.Code() {
+	case commonv1.Code_CODE_DEVICE_LIMIT:
+		return e.Code(), 4002, e.Message()
+	case commonv1.Code_CODE_ACCOUNT_DISABLED:
+		return e.Code(), 4003, e.Message()
+	case commonv1.Code_CODE_SDK_TOO_OLD:
+		return e.Code(), 4004, e.Message()
+	case commonv1.Code_CODE_TOKEN_INVALID,
+		commonv1.Code_CODE_TOKEN_EXPIRED,
+		commonv1.Code_CODE_UNAUTHENTICATED:
+		return e.Code(), 4001, e.Message()
+	default:
+		return e.Code(), 1001, e.Message()
+	}
 }
 
 // reply 回一帧响应。bodyMsg 为 nil 时只回错误码。返回 Send 是否成功。

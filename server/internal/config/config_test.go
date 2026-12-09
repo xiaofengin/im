@@ -154,3 +154,58 @@ func TestSnowflakeConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+// 多端策略与路由 TTL 的默认值与校验。
+func TestMultiDeviceAndRouteValidation(t *testing.T) {
+	base := func() *Config {
+		cfg := Default()
+		cfg.MySQL.DSN = "u:p@tcp(127.0.0.1:3306)/im"
+		cfg.JWT.PrivateKey = "a.pem"
+		cfg.JWT.PublicKey = "b.pem"
+		return cfg
+	}
+
+	cfg := base()
+	if cfg.MultiDevice.Mode != "kick" {
+		t.Errorf("默认 mode = %q, want kick", cfg.MultiDevice.Mode)
+	}
+	if got := cfg.MultiDevice.Limits["mobile"]; got != 1 {
+		t.Errorf("默认 mobile 上限 = %d, want 1", got)
+	}
+	if got := cfg.MultiDevice.Limits["web"]; got != 3 {
+		t.Errorf("默认 web 上限 = %d, want 3", got)
+	}
+	if cfg.MultiDevice.PlatformClass["1"] != "mobile" {
+		t.Errorf("platform 1 应映射到 mobile, got %q", cfg.MultiDevice.PlatformClass["1"])
+	}
+	if cfg.Gateway.RouteTTL.Std() != 180*time.Second {
+		t.Errorf("默认 route_ttl = %v", cfg.Gateway.RouteTTL.Std())
+	}
+
+	cases := []struct {
+		name    string
+		mutate  func(*Config)
+		wantErr bool
+	}{
+		{"合法 kick", func(c *Config) { c.MultiDevice.Mode = "kick" }, false},
+		{"合法 reject", func(c *Config) { c.MultiDevice.Mode = "reject" }, false},
+		{"空 mode 走默认", func(c *Config) { c.MultiDevice.Mode = "" }, false},
+		{"非法 mode", func(c *Config) { c.MultiDevice.Mode = "queue" }, true},
+		{"负数上限", func(c *Config) { c.MultiDevice.Limits["pc"] = -1 }, true},
+		{"零上限表示不限制", func(c *Config) { c.MultiDevice.Limits["pc"] = 0 }, false},
+		{"空端类型名", func(c *Config) { c.MultiDevice.PlatformClass["9"] = "" }, true},
+		{"route_ttl 为零", func(c *Config) { c.Gateway.RouteTTL = 0 }, true},
+		{"续期周期为零", func(c *Config) { c.Gateway.RouteRenewInterval = 0 }, true},
+		{"续期周期不小于 TTL", func(c *Config) { c.Gateway.RouteRenewInterval = c.Gateway.RouteTTL }, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := base()
+			tc.mutate(c)
+			err := c.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() err = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}
