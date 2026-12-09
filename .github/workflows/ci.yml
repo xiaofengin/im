@@ -28,7 +28,7 @@ jobs:
       - name: gofmt
         run: |
           cd server
-          test -z "$(gofmt -l ./cmd ./internal ./pkg)" || (echo "以下文件未格式化："; gofmt -l ./cmd ./internal ./pkg; exit 1)
+          test -z "$(gofmt -l ./cmd ./internal ./pkg ./migrations)" || (echo "以下文件未格式化："; gofmt -l ./cmd ./internal ./pkg ./migrations; exit 1)
 
       - name: go vet
         run: cd server && go vet ./...
@@ -46,6 +46,21 @@ jobs:
 
       - name: buf lint proto
         run: cd api/proto && buf lint
+
+      - name: Setup sqlc
+        uses: sqlc-dev/setup-sqlc@v4
+        with:
+          sqlc-version: '1.31.1'
+
+      - name: sqlc generate (check generated code is committed)
+        run: |
+          cd server
+          sqlc generate
+          cd ..
+          git diff --exit-code -- server/internal/store/sqlcgen || {
+            echo "sqlc 生成代码与仓库不一致，请运行 make sqlc 并提交"
+            exit 1
+          }
 
   test:
     name: Test

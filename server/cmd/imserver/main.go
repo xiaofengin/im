@@ -13,6 +13,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/xiaofeng/im/server/internal/app"
 	"github.com/xiaofeng/im/server/internal/auth"
 	"github.com/xiaofeng/im/server/internal/config"
+	"github.com/xiaofeng/im/server/internal/store/migrate"
 	"github.com/xiaofeng/im/server/pkg/logx"
 	"github.com/xiaofeng/im/server/pkg/metrics"
 	"github.com/xiaofeng/im/server/pkg/tracing"
@@ -42,6 +44,7 @@ func run() error {
 		rolesSpec   = flag.String("roles", "all", "运行的角色，逗号分隔；可选 all、logic、push、webhook、api、gateway、janitor")
 		printConfig = flag.Bool("print-config", false, "打印最终生效的配置后退出（用于排查）")
 		showVersion = flag.Bool("version", false, "打印版本信息后退出")
+		migrateCmd  = flag.String("migrate", "", "执行数据库迁移后退出：up / down / status / version")
 	)
 	flag.Parse()
 
@@ -74,6 +77,10 @@ func run() error {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(cfg)
+	}
+
+	if *migrateCmd != "" {
+		return runMigrate(cfg.MySQL.DSN, *migrateCmd, os.Stdout)
 	}
 
 	log, err := logx.New(logx.Options{
@@ -208,6 +215,34 @@ func startMetrics(cfg *config.Config, log *slog.Logger) func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
+	}
+}
+
+// runMigrate 执行表结构迁移后退出，不启动任何角色。
+// 单机部署在首次启动或升级时调用：imserver --config=... --migrate=up
+func runMigrate(dsn, cmd string, out io.Writer) error {
+	m, err := migrate.New(dsn)
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+
+	switch cmd {
+	case "up":
+		return m.Up()
+	case "down":
+		return m.Down()
+	case "status":
+		return m.Status(out)
+	case "version":
+		v, err := m.Version()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "schema version: %d\n", v)
+		return nil
+	default:
+		return fmt.Errorf("未知 --migrate 值 %q，可选 up / down / status / version", cmd)
 	}
 }
 

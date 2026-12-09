@@ -1,0 +1,26 @@
+version: "2"
+sql:
+  - engine: "mysql"
+    # schema 直接指向迁移目录：sqlc 能解析 goose 的 -- +goose Up 段，
+    # 不另外维护一份 schema.sql，避免两份定义不同步。
+    schema: "migrations"
+    queries: "queries"
+    gen:
+      go:
+        package: "sqlcgen"
+        out: "internal/store/sqlcgen"
+        sql_package: "database/sql"
+        emit_json_tags: false
+        emit_empty_slices: true
+        # 表里的 BIGINT UNSIGNED（seq、msg_id 等）用 uint64，
+        # 避免 MySQL 的无符号值被转成负数。
+        overrides:
+          - db_type: "bigint"
+            unsigned: true
+            go_type: "uint64"
+          - db_type: "bigint"
+            unsigned: true
+            nullable: true
+            go_type:
+              type: "uint64"
+              pointer: true

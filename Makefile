@@ -121,13 +121,36 @@ proto-breaking: ## 检查 proto 是否有破坏性变更（对比 main 分支）
 	cd $(ROOT)/api/proto && buf breaking --against '../../.git#branch=main'
 
 .PHONY: sqlc
-sqlc: ## 生成数据访问代码（P1-8 接入）
-	@echo "sqlc 尚未接入：P1-8 编写查询定义后启用"
-	@command -v sqlc >/dev/null && cd $(SERVER_DIR) && sqlc generate || true
+sqlc: ## 生成数据访问代码（server/queries → server/internal/store/sqlcgen）
+	@command -v sqlc >/dev/null || { echo "缺少 sqlc：go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest"; exit 1; }
+	cd $(SERVER_DIR) && sqlc generate
+	@echo "生成完成：server/internal/store/sqlcgen"
+
+.PHONY: sqlc-check
+sqlc-check: ## 校验生成代码已提交（CI 用）
+	@command -v sqlc >/dev/null || { echo "缺少 sqlc"; exit 1; }
+	cd $(SERVER_DIR) && sqlc generate
+	@cd $(ROOT) && git diff --quiet -- server/internal/store/sqlcgen || { echo "sqlc 生成代码与仓库不一致，请运行 make sqlc 并提交"; git status --short server/internal/store/sqlcgen; exit 1; }
+	@echo "sqlc 生成代码与仓库一致"
+
+# 迁移用的配置（默认示例配置，可用 CONFIG=... 覆盖）
+CONFIG ?= $(SERVER_DIR)/configs/config.example.json
 
 .PHONY: migrate-up
-migrate-up: ## 执行数据库迁移（P1-8 接入）
-	@echo "migrate 尚未接入：P1-8 编写迁移脚本后启用"
+migrate-up: build ## 执行数据库迁移（需要先 make dev-up）
+	$(BIN_DIR)/imserver --config=$(CONFIG) --migrate=up
+
+.PHONY: migrate-down
+migrate-down: build ## 回滚全部迁移（危险，仅开发环境）
+	$(BIN_DIR)/imserver --config=$(CONFIG) --migrate=down
+
+.PHONY: migrate-status
+migrate-status: build ## 查看迁移状态
+	$(BIN_DIR)/imserver --config=$(CONFIG) --migrate=status
+
+.PHONY: migrate-version
+migrate-version: build ## 查看当前 schema 版本
+	$(BIN_DIR)/imserver --config=$(CONFIG) --migrate=version
 
 # ---------- SDK ----------
 
@@ -168,4 +191,4 @@ keys-dev: ## 生成开发用 JWT 密钥对（ES256）
 	@bash $(ROOT)/scripts/gen-dev-keys.sh
 
 .PHONY: ci
-ci: lint test proto ## 本地执行 CI 全部检查
+ci: lint test proto sqlc-check ## 本地执行 CI 全部检查

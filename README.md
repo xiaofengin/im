@@ -46,10 +46,13 @@ make dev-up-obs
 # 2. 编译服务端
 make build
 
-# 3. 单机形态运行（全部角色在一个进程）
+# 3. 执行数据库迁移（首次启动或升级后执行）
+make migrate-up
+
+# 4. 单机形态运行（全部角色在一个进程）
 ./bin/imserver --config=server/configs/config.example.json --roles=all
 
-# 4. 停止依赖
+# 5. 停止依赖
 make dev-down
 ```
 
@@ -61,6 +64,9 @@ make lint              # golangci-lint
 make test              # 单元测试
 make test-integration  # 集成测试（需要 dev-up）
 make proto             # buf lint + 生成代码
+make sqlc              # 从 server/queries 生成数据访问代码
+make migrate-up        # 执行表结构迁移
+make migrate-status    # 查看迁移状态
 make build             # 编译 imserver
 ```
 

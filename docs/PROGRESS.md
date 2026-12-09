@@ -34,5 +34,5 @@
 | P1-5 | pkg/logx、metrics、tracing、config（koanf 热加载） | 完成 | | `pkg/config` 泛型 Store（koanf+fsnotify，校验失败保留旧值）；logx 加 trace_id/文件轮转/采样；`pkg/metrics` Prometheus；`pkg/tracing` OTLP+noop；main 已接线热更新、/metrics、tracing |
 | P1-6 | pkg/timewheel、shardmap、ratelimit | 完成 | | timewheel 按 deadline 入槽、跨圈重入、panic 隔离；shardmap 64 片并发吞吐 56ns/op（单锁 206ns）；ratelimit 令牌桶 + Wait + 运行时调速。覆盖率 93.9% / 100% / 98.2% |
 | P1-7 | internal/auth（JWT） | 完成 | | ES256 签验；kid 派生自公钥、支持多把旧公钥验签；拒绝 alg=none/HS*；token 带 uid/tv/role；错误映射 11001/11002；密钥不匹配在启动期失败。覆盖率 92.1%。token 规格见 protocol.md §7.1 |
-| P1-8 | 迁移脚本与 sqlc | 未开始 | | |
+| P1-8 | 迁移脚本与 sqlc | 完成 | | `server/migrations/0001_init.sql`（goose 单文件 Up/Down，11 张表）；内嵌迁移 + `imserver --migrate=up/down/status/version`；`sqlc.yaml` + `queries/*.sql` 生成 `internal/store/sqlcgen`；CI 增加 sqlc 漂移检查。集成测试 `test/integration/migrate_test.go` 验证正向/反向（需 `make dev-up`） |
 | P1-9 | docs/design/protocol.md 定稿 | 完成 | | 已在设计阶段完成，实现中如有变更同步更新 |
