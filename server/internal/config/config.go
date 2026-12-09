@@ -192,6 +192,12 @@ type GatewayConfig struct {
 	// ProtoVersion 是服务端支持的协议版本，AUTH 帧的 proto_version
 	// 不一致时回 11004 并关闭 4004。默认 1。
 	ProtoVersion uint32 `json:"proto_version"`
+	// IdleTimeout 是已鉴权连接的最大静默时间，超时由心跳扫描关闭（1001）。
+	// 任意帧都会刷新计时（WSConn.touch）。默认 90s。
+	IdleTimeout Duration `json:"idle_timeout"`
+	// SweepInterval 是心跳扫描周期。默认 15s：空闲检测的实际精度为
+	// IdleTimeout + SweepInterval。
+	SweepInterval Duration `json:"sweep_interval"`
 	// Client 是 AUTH 响应里下发给客户端的配置。
 	Client GatewayClientConfig `json:"client"`
 }
@@ -269,9 +275,11 @@ func Default() *Config {
 			},
 		},
 		Gateway: GatewayConfig{
-			AuthTimeout:  Duration(5 * time.Second),
-			HeartbeatSec: 30,
-			ProtoVersion: 1,
+			AuthTimeout:   Duration(5 * time.Second),
+			HeartbeatSec:  30,
+			ProtoVersion:  1,
+			IdleTimeout:   Duration(90 * time.Second),
+			SweepInterval: Duration(15 * time.Second),
 			Client: GatewayClientConfig{
 				RecallWindowSec:        120,
 				EditWindowSec:          900,
@@ -420,6 +428,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.ProtoVersion == 0 {
 		errs = append(errs, "gateway.proto_version 不能为 0")
+	}
+	if c.Gateway.IdleTimeout <= 0 {
+		errs = append(errs, "gateway.idle_timeout 必须大于 0")
+	}
+	if c.Gateway.SweepInterval <= 0 {
+		errs = append(errs, "gateway.sweep_interval 必须大于 0")
 	}
 	if c.Gateway.Client.TextMaxLen == 0 {
 		errs = append(errs, "gateway.client.text_max_len 不能为 0")

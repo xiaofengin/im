@@ -85,6 +85,8 @@
     "auth_timeout": "5s",
     "heartbeat_sec": 30,
     "proto_version": 1,
+    "idle_timeout": "90s",
+    "sweep_interval": "15s",
     "client": {
       "recall_window_sec": 120,
       "edit_window_sec": 900,
