@@ -92,6 +92,35 @@ func (m *Map[K, V]) Delete(key K) {
 	s.mu.Unlock()
 }
 
+// DeleteIf 条件删除：当前值存在且 cond(cur) 为 true 时才删除，整个过程
+// 持有分片锁，是原子的「比较-删除」。cond 在锁内执行，必须快速返回、
+// 不得回调本 Map 的其他方法（会自锁）。
+func (m *Map[K, V]) DeleteIf(key K, cond func(cur V) bool) bool {
+	s := m.shardOf(key)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.m[key]
+	if !ok || !cond(cur) {
+		return false
+	}
+	delete(s.m, key)
+	return true
+}
+
+// Upsert 原子地「查看旧值 → 决定新值 → 写入」：fn 在分片写锁内被调用，
+// 返回要写入的值；同时把旧值和是否存在带出来。
+// fn 必须快速返回、不得回调本 Map 的任何方法（会自锁）。
+// 用于需要「同一 key 的并发写必须串行裁决」的场景，如连接管理器的
+// 同设备替换：并发的两次 Add 只有一个能裁决出「被替换者」。
+func (m *Map[K, V]) Upsert(key K, fn func(old V, ok bool) V) (old V, replaced bool) {
+	s := m.shardOf(key)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, replaced = s.m[key]
+	s.m[key] = fn(old, replaced)
+	return old, replaced
+}
+
 // Len 返回元素总数（对各片求和，遍历期间可能有并发修改，结果为近似值）。
 func (m *Map[K, V]) Len() int {
 	n := 0

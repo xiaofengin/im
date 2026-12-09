@@ -143,3 +143,71 @@ func BenchmarkShards(b *testing.B) {
 		})
 	}
 }
+
+func TestDeleteIf(t *testing.T) {
+	m, err := shardmap.NewString[int](8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Set("k", 1)
+
+	// 条件不满足：不删。
+	if m.DeleteIf("k", func(v int) bool { return v == 2 }) {
+		t.Error("cond=false 时不应删除")
+	}
+	if _, ok := m.Get("k"); !ok {
+		t.Error("cond=false 后 key 丢失")
+	}
+
+	// 条件满足：删。
+	if !m.DeleteIf("k", func(v int) bool { return v == 1 }) {
+		t.Error("cond=true 时应删除")
+	}
+	if _, ok := m.Get("k"); ok {
+		t.Error("删除后 key 仍存在")
+	}
+
+	// 不存在的 key：false，cond 不被调用。
+	called := false
+	if m.DeleteIf("absent", func(v int) bool { called = true; return true }) {
+		t.Error("不存在的 key 应返回 false")
+	}
+	if called {
+		t.Error("不存在的 key 不应调用 cond")
+	}
+}
+
+func TestUpsert(t *testing.T) {
+	m, err := shardmap.NewString[int](8)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 首次插入：无旧值。
+	old, replaced := m.Upsert("k", func(prev int, ok bool) int {
+		if ok {
+			t.Error("首次插入不应看到旧值")
+		}
+		return 10
+	})
+	if replaced {
+		t.Error("首次插入 replaced 应为 false")
+	}
+	if v, _ := m.Get("k"); v != 10 {
+		t.Errorf("v = %d, want 10", v)
+	}
+
+	// 再次 Upsert：看到旧值并覆盖。
+	old, replaced = m.Upsert("k", func(prev int, ok bool) int {
+		if !ok || prev != 10 {
+			t.Errorf("prev = %d, %v, want 10, true", prev, ok)
+		}
+		return prev + 1
+	})
+	if !replaced || old != 10 {
+		t.Errorf("old = %d, replaced = %v, want 10, true", old, replaced)
+	}
+	if v, _ := m.Get("k"); v != 11 {
+		t.Errorf("v = %d, want 11", v)
+	}
+}
