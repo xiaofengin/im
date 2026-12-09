@@ -13,6 +13,7 @@ package metrics
 
 import (
 	"net/http"
+	"strconv"
 	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -109,5 +110,13 @@ func ConnInc() {
 func ConnDec() {
 	if ConnsActive != nil {
 		ConnsActive.Dec()
+	}
+}
+
+// IncFrames 统计一帧收发。未 Init 时为 no-op——包级指标只在进程入口
+// 初始化一次，但单测里常跳过这一步，调用方不应为此 panic。
+func IncFrames(direction string, cmd uint32) {
+	if FramesTotal != nil {
+		FramesTotal.WithLabelValues(direction, strconv.FormatUint(uint64(cmd), 10)).Inc()
 	}
 }

@@ -36,3 +36,9 @@
 | P1-7 | internal/auth（JWT） | 完成 | | ES256 签验；kid 派生自公钥、支持多把旧公钥验签；拒绝 alg=none/HS*；token 带 uid/tv/role；错误映射 11001/11002；密钥不匹配在启动期失败。覆盖率 92.1%。token 规格见 protocol.md §7.1 |
 | P1-8 | 迁移脚本与 sqlc | 完成 | | `server/migrations/0001_init.sql`（goose 单文件 Up/Down，11 张表）；内嵌迁移 + `imserver --migrate=up/down/status/version`；`sqlc.yaml` + `queries/*.sql` 生成 `internal/store/sqlcgen`；CI 增加 sqlc 漂移检查。集成测试 `test/integration/migrate_test.go` 验证正向/反向（需 `make dev-up`） |
 | P1-9 | docs/design/protocol.md 定稿 | 完成 | | 已在设计阶段完成，实现中如有变更同步更新 |
+
+## P2 网关
+
+| 编号 | 任务 | 状态 | 提交 | 备注 |
+|---|---|---|---|---|
+| P2-1 | Conn 接口与 coder/websocket 实现；读循环、写循环、缓冲区复用 | 进行中 | | framecode + conn 完成：帧编解码（gzip 阈值、炸弹防护）、WSConn 双循环、慢消费者断开、Close 排空队列。race 通过 |
