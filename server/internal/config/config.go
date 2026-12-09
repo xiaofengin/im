@@ -63,6 +63,8 @@ type Config struct {
 	Retention RetentionConfig `json:"retention"`
 	// MultiDevice 是多端同时在线的数量限制（见 PLAN D8）。
 	MultiDevice MultiDeviceConfig `json:"multi_device"`
+	// Observability 是指标与链路追踪配置（见 pkg/metrics、pkg/tracing）。
+	Observability ObservabilityConfig `json:"observability"`
 }
 
 // ServerConfig 是进程级配置。
@@ -119,6 +121,26 @@ type JWTConfig struct {
 	PrivateKey string   `json:"private_key"` // PEM 文件路径（ES256）
 	PublicKey  string   `json:"public_key"`  // PEM 文件路径
 	AccessTTL  Duration `json:"access_ttl"`
+}
+
+// ObservabilityConfig 是可观测性配置。
+type ObservabilityConfig struct {
+	Metrics MetricsConfig `json:"metrics"`
+	Tracing TracingConfig `json:"tracing"`
+}
+
+// MetricsConfig 是 Prometheus 指标配置。
+type MetricsConfig struct {
+	Enabled bool   `json:"enabled"`
+	Addr    string `json:"addr"` // 监听地址，例如 :9090
+}
+
+// TracingConfig 是 OpenTelemetry 链路追踪配置。
+type TracingConfig struct {
+	Enabled  bool    `json:"enabled"`
+	Endpoint string  `json:"endpoint"` // OTLP 收集器地址，例如 jaeger:4317
+	Insecure bool    `json:"insecure"` // 明文传输；生产由 sidecar 提供 TLS
+	Ratio    float64 `json:"ratio"`    // 入口采样率 0–1
 }
 
 // SnowflakeConfig 是 ID 生成器配置。
@@ -220,6 +242,17 @@ func Default() *Config {
 				"7": "web",    // Web
 			},
 		},
+		Observability: ObservabilityConfig{
+			Metrics: MetricsConfig{
+				Enabled: true,
+				Addr:    ":9090",
+			},
+			Tracing: TracingConfig{
+				Enabled:  false,
+				Endpoint: "127.0.0.1:4317",
+				Ratio:    1.0,
+			},
+		},
 	}
 }
 
@@ -259,6 +292,12 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv(envPrefix + "MYSQL_DSN"); v != "" {
 		cfg.MySQL.DSN = v
+	}
+	if v := os.Getenv(envPrefix + "JWT_PRIVATE_KEY"); v != "" {
+		cfg.JWT.PrivateKey = v
+	}
+	if v := os.Getenv(envPrefix + "JWT_PUBLIC_KEY"); v != "" {
+		cfg.JWT.PublicKey = v
 	}
 	if v := os.Getenv(envPrefix + "REDIS_ADDR"); v != "" {
 		cfg.Redis.Addr = v
@@ -326,6 +365,18 @@ func (c *Config) Validate() error {
 	}
 	if c.Snowflake.EtcdLeaseTTL <= 0 {
 		errs = append(errs, "snowflake.etcd_lease_ttl 必须大于 0")
+	}
+
+	if c.Observability.Metrics.Enabled && c.Observability.Metrics.Addr == "" {
+		errs = append(errs, "observability.metrics.addr 在启用时不能为空")
+	}
+	if c.Observability.Tracing.Enabled {
+		if c.Observability.Tracing.Endpoint == "" {
+			errs = append(errs, "observability.tracing.endpoint 在启用时不能为空")
+		}
+	}
+	if c.Observability.Tracing.Ratio < 0 || c.Observability.Tracing.Ratio > 1 {
+		errs = append(errs, fmt.Sprintf("observability.tracing.ratio 必须在 0–1 之间，实际 %v", c.Observability.Tracing.Ratio))
 	}
 
 	if len(errs) > 0 {

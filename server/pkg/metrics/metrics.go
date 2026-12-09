@@ -1,0 +1,113 @@
+// Package metrics 提供 Prometheus 指标采集与暴露。
+//
+// 使用私有 Registry 而不是 prometheus.DefaultRegisterer：
+//
+//   - 避免与第三方库（etcd client、gRPC 等）自动注册的 go_* / process_*
+//     指标混杂，指标名由我们完全控制；
+//   - 测试可以重置 Registry，不互相污染。
+//
+// 指标命名遵循 Prometheus 约定：单位放进名字（_seconds / _total / _bytes），
+// label 保持低基数——只允许 uid、cid、msg_id 这类高基数字段出现在
+// trace/log 里，绝不放进 label，否则时间线数据库会被撑爆。
+package metrics
+
+import (
+	"net/http"
+	"sync"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+)
+
+var (
+	reg *prometheus.Registry
+	mu  sync.Mutex
+
+	// FramesTotal 按方向和命令统计帧数。label: direction=in|out, cmd。
+	FramesTotal *prometheus.CounterVec
+	// FrameLatency 帧处理耗时（秒）。label: cmd。
+	FrameLatency *prometheus.HistogramVec
+	// ConnsActive 当前在线连接数。
+	ConnsActive prometheus.Gauge
+	// AuthTotal 鉴权结果计数。label: result=ok|token_invalid|timeout|...
+	AuthTotal *prometheus.CounterVec
+	// KafkaLag 消费延迟（消息数）。label: topic, group。
+	KafkaLag *prometheus.GaugeVec
+	// SendMsgTotal 消息发送结果。label: result=ok|error。
+	SendMsgTotal *prometheus.CounterVec
+)
+
+// Init 注册全部指标。重复调用是安全的（幂等）。
+// Go runtime / process 指标一并注册，供单机部署直接观测进程健康。
+func Init() {
+	mu.Lock()
+	defer mu.Unlock()
+	if reg != nil {
+		return
+	}
+	reg = prometheus.NewRegistry()
+
+	reg.MustRegister(
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+	)
+
+	FramesTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "im", Name: "frames_total",
+		Help: "按方向和命令统计的帧数",
+	}, []string{"direction", "cmd"})
+	FrameLatency = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Namespace: "im", Name: "frame_latency_seconds",
+		Help:    "帧处理耗时（秒）",
+		Buckets: prometheus.DefBuckets,
+	}, []string{"cmd"})
+	ConnsActive = prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: "im", Name: "connections_active",
+		Help: "当前在线连接数",
+	})
+	AuthTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "im", Name: "auth_total",
+		Help: "鉴权结果计数",
+	}, []string{"result"})
+	KafkaLag = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: "im", Name: "kafka_consumer_lag",
+		Help: "各消费者组的消费延迟（消息数）",
+	}, []string{"topic", "group"})
+	SendMsgTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "im", Name: "send_msg_total",
+		Help: "消息发送结果计数",
+	}, []string{"result"})
+
+	reg.MustRegister(FramesTotal, FrameLatency, ConnsActive, AuthTotal, KafkaLag, SendMsgTotal)
+}
+
+// Registry 返回私有注册表。
+func Registry() *prometheus.Registry {
+	mu.Lock()
+	defer mu.Unlock()
+	return reg
+}
+
+// Handler 返回暴露 /metrics 的 HTTP handler。未 Init 时返回 nil。
+func Handler() http.Handler {
+	mu.Lock()
+	defer mu.Unlock()
+	if reg == nil {
+		return nil
+	}
+	return promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
+}
+
+// ConnInc / ConnDec 维护在线连接数。
+func ConnInc() {
+	if ConnsActive != nil {
+		ConnsActive.Inc()
+	}
+}
+
+func ConnDec() {
+	if ConnsActive != nil {
+		ConnsActive.Dec()
+	}
+}

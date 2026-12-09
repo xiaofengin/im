@@ -45,6 +45,18 @@
     "node_id": -1,
     "etcd_lease_ttl": "30s"
   },
+  "observability": {
+    "metrics": {
+      "enabled": true,
+      "addr": ":9090"
+    },
+    "tracing": {
+      "enabled": false,
+      "endpoint": "127.0.0.1:4317",
+      "insecure": true,
+      "ratio": 1.0
+    }
+  },
   "retention": {
     "single": { "days": 365, "max_messages": 10000 },
     "group": { "days": 365, "max_messages": 50000 },

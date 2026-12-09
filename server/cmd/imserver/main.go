@@ -13,6 +13,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -21,6 +23,8 @@ import (
 	"github.com/xiaofeng/im/server/internal/app"
 	"github.com/xiaofeng/im/server/internal/config"
 	"github.com/xiaofeng/im/server/pkg/logx"
+	"github.com/xiaofeng/im/server/pkg/metrics"
+	"github.com/xiaofeng/im/server/pkg/tracing"
 	"github.com/xiaofeng/im/server/pkg/version"
 )
 
@@ -45,10 +49,24 @@ func run() error {
 		return nil
 	}
 
-	cfg, err := config.Load(*configPath)
+	// 先建一个临时 logger 用于启动阶段的报错；正式 logger 依赖配置内容。
+	startupLog := logx.Default()
+
+	// SIGINT / SIGTERM 触发优雅退出；第二次信号强制退出。
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		<-ctx.Done()
+		stop() // 恢复默认信号处理，第二次 Ctrl+C 直接终止进程
+	}()
+
+	store, err := config.LoadStore(*configPath, startupLog)
 	if err != nil {
 		return err
 	}
+	defer store.Close()
+	cfg := store.Get()
 
 	if *printConfig {
 		// 注意：会打印 DSN、密码等敏感字段，仅用于本地排查。
@@ -57,12 +75,51 @@ func run() error {
 		return enc.Encode(cfg)
 	}
 
-	log := logx.New(logx.Options{
+	log, err := logx.New(logx.Options{
 		Level:  logx.Level(cfg.Log.Level),
 		Format: cfg.Log.Format,
 		Output: cfg.Log.Output,
 		Source: cfg.Log.Source,
 	})
+	if err != nil {
+		return err
+	}
+	logx.SetDefault(log)
+
+	// 配置热更新：文件变化且通过校验后，各角色订阅的 OnChange 收到通知。
+	// 目前只记录日志；具体字段的热应用从 P2-5（多端数量）开始接入。
+	if *configPath != "" {
+		store.OnChange(func(_, next *config.Config) {
+			log.Info("配置已热更新", "path", *configPath)
+		})
+		go func() {
+			if err := store.Watch(ctx); err != nil {
+				log.Error("配置监听退出", "err", err)
+			}
+		}()
+	}
+
+	// 指标：Prometheus 拉取 /metrics。
+	metricsShutdown := startMetrics(cfg, log)
+	defer metricsShutdown()
+
+	// 链路追踪：OTLP 导出到 Jaeger/Tempo；未启用时为 noop。
+	traceCfg := cfg.Observability.Tracing
+	traceShutdown, err := tracing.Init(ctx, tracing.Config{
+		Enabled:     traceCfg.Enabled,
+		ServiceName: cfg.Server.Name,
+		Endpoint:    traceCfg.Endpoint,
+		Insecure:    traceCfg.Insecure,
+		Ratio:       traceCfg.Ratio,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = traceShutdown(shutdownCtx)
+	}()
 
 	roleNames, err := app.ParseRoles(*rolesSpec)
 	if err != nil {
@@ -86,13 +143,8 @@ func run() error {
 		"config", configPathOrEmpty(*configPath),
 	)
 
-	// SIGINT / SIGTERM 触发优雅退出；第二次信号强制退出。
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
 	go func() {
 		<-ctx.Done()
-		stop() // 恢复默认信号处理，第二次 Ctrl+C 直接终止进程
 		log.Warn("收到退出信号，开始优雅退出；再次发送信号将强制退出")
 	}()
 
@@ -120,6 +172,33 @@ func run() error {
 			"shutdown_timeout", cfg.Server.ShutdownTimeout,
 			"role_stop_timeout", cfg.Server.RoleStopTimeout)
 		return errors.New("优雅退出超时")
+	}
+}
+
+// startMetrics 启动 /metrics 监听；未启用时返回 no-op 关闭函数。
+func startMetrics(cfg *config.Config, log *slog.Logger) func() {
+	if !cfg.Observability.Metrics.Enabled {
+		return func() {}
+	}
+	metrics.Init()
+
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", metrics.Handler())
+	srv := &http.Server{
+		Addr:              cfg.Observability.Metrics.Addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		log.Info("metrics 监听已启动", "addr", cfg.Observability.Metrics.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("metrics 监听异常退出", "err", err)
+		}
+	}()
+	return func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
 	}
 }
 
