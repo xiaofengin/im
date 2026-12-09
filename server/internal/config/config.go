@@ -63,6 +63,8 @@ type Config struct {
 	Retention RetentionConfig `json:"retention"`
 	// MultiDevice 是多端同时在线的数量限制（见 PLAN D8）。
 	MultiDevice MultiDeviceConfig `json:"multi_device"`
+	// Gateway 是网关（长连接）配置。
+	Gateway GatewayConfig `json:"gateway"`
 	// Observability 是指标与链路追踪配置（见 pkg/metrics、pkg/tracing）。
 	Observability ObservabilityConfig `json:"observability"`
 }
@@ -181,6 +183,27 @@ type MultiDeviceConfig struct {
 	PlatformClass map[string]string `json:"platform_class"`
 }
 
+// GatewayConfig 是网关（长连接）配置。
+type GatewayConfig struct {
+	// AuthTimeout 是接受连接后等待首帧 AUTH 的时间，超时关闭 4006。默认 5s。
+	AuthTimeout Duration `json:"auth_timeout"`
+	// HeartbeatSec 是下发给客户端的心跳间隔（秒），PING 由客户端主动发。默认 30。
+	HeartbeatSec uint32 `json:"heartbeat_sec"`
+	// ProtoVersion 是服务端支持的协议版本，AUTH 帧的 proto_version
+	// 不一致时回 11004 并关闭 4004。默认 1。
+	ProtoVersion uint32 `json:"proto_version"`
+	// Client 是 AUTH 响应里下发给客户端的配置。
+	Client GatewayClientConfig `json:"client"`
+}
+
+// GatewayClientConfig 是 AUTH 响应下发的客户端配置。
+type GatewayClientConfig struct {
+	RecallWindowSec        uint32 `json:"recall_window_sec"`         // 撤回时限，默认 120s
+	EditWindowSec          uint32 `json:"edit_window_sec"`           // 编辑时限，默认 900s
+	TextMaxLen             uint32 `json:"text_max_len"`              // 文本消息最大长度（字符），默认 5000
+	GroupFullPushThreshold uint32 `json:"group_full_push_threshold"` // 群成员超过则改发 channel.notify，默认 1000
+}
+
 // Default 返回默认配置。加载文件时在其基础上覆盖。
 func Default() *Config {
 	return &Config{
@@ -243,6 +266,17 @@ func Default() *Config {
 				"5": "pc",     // macOS
 				"6": "pc",     // Linux
 				"7": "web",    // Web
+			},
+		},
+		Gateway: GatewayConfig{
+			AuthTimeout:  Duration(5 * time.Second),
+			HeartbeatSec: 30,
+			ProtoVersion: 1,
+			Client: GatewayClientConfig{
+				RecallWindowSec:        120,
+				EditWindowSec:          900,
+				TextMaxLen:             5000,
+				GroupFullPushThreshold: 1000,
 			},
 		},
 		Observability: ObservabilityConfig{
@@ -376,6 +410,19 @@ func (c *Config) Validate() error {
 	}
 	if c.Snowflake.EtcdLeaseTTL <= 0 {
 		errs = append(errs, "snowflake.etcd_lease_ttl 必须大于 0")
+	}
+
+	if c.Gateway.AuthTimeout <= 0 {
+		errs = append(errs, "gateway.auth_timeout 必须大于 0")
+	}
+	if c.Gateway.HeartbeatSec == 0 {
+		errs = append(errs, "gateway.heartbeat_sec 不能为 0")
+	}
+	if c.Gateway.ProtoVersion == 0 {
+		errs = append(errs, "gateway.proto_version 不能为 0")
+	}
+	if c.Gateway.Client.TextMaxLen == 0 {
+		errs = append(errs, "gateway.client.text_max_len 不能为 0")
 	}
 
 	if c.Observability.Metrics.Enabled && c.Observability.Metrics.Addr == "" {

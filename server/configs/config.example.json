@@ -80,5 +80,16 @@
       "6": "pc",
       "7": "web"
     }
+  },
+  "gateway": {
+    "auth_timeout": "5s",
+    "heartbeat_sec": 30,
+    "proto_version": 1,
+    "client": {
+      "recall_window_sec": 120,
+      "edit_window_sec": 900,
+      "text_max_len": 5000,
+      "group_full_push_threshold": 1000
+    }
   }
 }

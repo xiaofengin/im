@@ -120,3 +120,11 @@ func IncFrames(direction string, cmd uint32) {
 		FramesTotal.WithLabelValues(direction, strconv.FormatUint(uint64(cmd), 10)).Inc()
 	}
 }
+
+// AuthTotalInc 统计一次鉴权结果。result 取值 ok / token_invalid /
+// token_expired / proto_mismatch / not_auth_first / param_error / timeout。
+func AuthTotalInc(result string) {
+	if AuthTotal != nil {
+		AuthTotal.WithLabelValues(result).Inc()
+	}
+}

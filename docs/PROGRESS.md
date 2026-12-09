@@ -42,4 +42,5 @@
 | 编号 | 任务 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|
 | P2-1 | Conn 接口与 coder/websocket 实现；读循环、写循环、缓冲区复用 | 完成 | b289937 | framecode + conn：帧编解码（gzip 阈值、炸弹防护）、WSConn 双循环、慢消费者断开、Close 排空队列。race 通过 |
-| P2-2 | ConnManager：分片 map，按 conn_id / uid / device_id 查找 | 完成 | | 三索引（byID/byDevice/byUID）+ devKeys 反查；Add 串行裁决同设备替换并返回被踢旧连接；Remove 全链路比对删除。竞态压测 1000 并发重连无悬挂。shardmap 新增 Upsert/DeleteIf。race 通过 |
+| P2-2 | ConnManager：分片 map，按 conn_id / uid / device_id 查找 | 完成 | d75193a | 三索引（byID/byDevice/byUID）+ devKeys 反查；Add 串行裁决同设备替换并返回被踢旧连接；Remove 全链路比对删除。竞态压测 1000 并发重连无悬挂。shardmap 新增 Upsert/DeleteIf。race 通过 |
+| P2-3 | 鉴权流程：首帧 AUTH、5s 超时、JWT 校验、版本检查（4004） | 完成 | | authflow 包：Handler 装饰器（首帧 AUTH 拦截→鉴权→转交 inner）；AfterFunc 超时 4006；11005/11001/11002/11004/10002 精确关闭码；成功写 Meta（含 role/tv）回 AuthResp（user_seq 走 UserSeqQuerier 接口，nil 时填 0）。config 新增 gateway.* 段。race 通过，92.6% |
