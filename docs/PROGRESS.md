@@ -32,7 +32,7 @@
 | P1-3 | pkg/errs | 完成 | | 哨兵错误 + `errors.Is` 按码匹配；gRPC status details 透传业务码；REST 的 HTTP 状态映射（已同步 protocol.md §11）；`Message()` 只含安全文案，内部原因只进日志。覆盖率 96.9% |
 | P1-4 | pkg/snowflake | 完成 | | 41/10/12 位；回拨 ≤5ms 等待追上、超过拒绝发号；序号用尽借下一毫秒。`pkg/snowflake/etcdnode` 用 etcd 租约分配 0–1023 节点号，租约丢失关闭 `Lost()` 要求调用方停止发号。覆盖率 92.7% / 95.2% |
 | P1-5 | pkg/logx、metrics、tracing、config（koanf 热加载） | 完成 | | `pkg/config` 泛型 Store（koanf+fsnotify，校验失败保留旧值）；logx 加 trace_id/文件轮转/采样；`pkg/metrics` Prometheus；`pkg/tracing` OTLP+noop；main 已接线热更新、/metrics、tracing |
-| P1-6 | pkg/timewheel、shardmap、ratelimit | 未开始 | | |
+| P1-6 | pkg/timewheel、shardmap、ratelimit | 完成 | | timewheel 按 deadline 入槽、跨圈重入、panic 隔离；shardmap 64 片并发吞吐 56ns/op（单锁 206ns）；ratelimit 令牌桶 + Wait + 运行时调速。覆盖率 93.9% / 100% / 98.2% |
 | P1-7 | internal/auth（JWT） | 未开始 | | |
 | P1-8 | 迁移脚本与 sqlc | 未开始 | | |
 | P1-9 | docs/design/protocol.md 定稿 | 完成 | | 已在设计阶段完成，实现中如有变更同步更新 |
