@@ -210,8 +210,26 @@ type GatewayConfig struct {
 	// RouteRenewInterval 是路由 TTL 续期周期，必须显著小于 RouteTTL，
 	// 留出至少两次续期机会。默认 60s。
 	RouteRenewInterval Duration `json:"route_renew_interval"`
+	// Admit 是握手准入控制配置（见 protocol.md §10）。
+	Admit AdmitConfig `json:"admit"`
 	// Client 是 AUTH 响应里下发给客户端的配置。
 	Client GatewayClientConfig `json:"client"`
+}
+
+// AdmitConfig 是握手准入（令牌桶）配置。超出时以 4010 关闭，关闭原因
+// 是 {"retry_after":N}，N 在 [RetryAfterMinSec, RetryAfterMaxSec] 内随机，
+// 避免被拒绝的客户端在同一秒集体重连。
+type AdmitConfig struct {
+	// HandshakeRate 是新握手令牌桶每秒补充的令牌数。默认 2000。
+	// 支持热更新（下一次握手即生效）。
+	HandshakeRate float64 `json:"handshake_rate"`
+	// HandshakeBurst 是令牌桶容量（瞬时允许的突发握手数）。默认 2000。
+	// 启动后固定，热更新只调整速率。
+	HandshakeBurst int `json:"handshake_burst"`
+	// RetryAfterMinSec / RetryAfterMaxSec 是 retry_after 的随机区间
+	// （秒，闭区间）。默认 1–10。
+	RetryAfterMinSec int `json:"retry_after_min_sec"`
+	RetryAfterMaxSec int `json:"retry_after_max_sec"`
 }
 
 // GatewayClientConfig 是 AUTH 响应下发的客户端配置。
@@ -297,6 +315,12 @@ func Default() *Config {
 			SweepInterval:      Duration(15 * time.Second),
 			RouteTTL:           Duration(180 * time.Second),
 			RouteRenewInterval: Duration(60 * time.Second),
+			Admit: AdmitConfig{
+				HandshakeRate:    2000,
+				HandshakeBurst:   2000,
+				RetryAfterMinSec: 1,
+				RetryAfterMaxSec: 10,
+			},
 			Client: GatewayClientConfig{
 				RecallWindowSec:        120,
 				EditWindowSec:          900,
@@ -460,6 +484,18 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.RouteTTL > 0 && c.Gateway.RouteRenewInterval >= c.Gateway.RouteTTL {
 		errs = append(errs, "gateway.route_renew_interval 必须小于 gateway.route_ttl")
+	}
+	if c.Gateway.Admit.HandshakeRate <= 0 {
+		errs = append(errs, "gateway.admit.handshake_rate 必须大于 0")
+	}
+	if c.Gateway.Admit.HandshakeBurst <= 0 {
+		errs = append(errs, "gateway.admit.handshake_burst 必须大于 0")
+	}
+	if c.Gateway.Admit.RetryAfterMinSec < 1 {
+		errs = append(errs, "gateway.admit.retry_after_min_sec 必须大于等于 1")
+	}
+	if c.Gateway.Admit.RetryAfterMaxSec < c.Gateway.Admit.RetryAfterMinSec {
+		errs = append(errs, "gateway.admit.retry_after_max_sec 必须大于等于 retry_after_min_sec")
 	}
 	if c.Gateway.Client.TextMaxLen == 0 {
 		errs = append(errs, "gateway.client.text_max_len 不能为 0")

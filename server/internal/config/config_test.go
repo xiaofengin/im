@@ -209,3 +209,44 @@ func TestMultiDeviceAndRouteValidation(t *testing.T) {
 		})
 	}
 }
+
+// 握手准入配置的默认值与校验。
+func TestAdmitConfigValidation(t *testing.T) {
+	base := func() *Config {
+		cfg := Default()
+		cfg.MySQL.DSN = "u:p@tcp(127.0.0.1:3306)/im"
+		cfg.JWT.PrivateKey = "a.pem"
+		cfg.JWT.PublicKey = "b.pem"
+		return cfg
+	}
+	a := base().Gateway.Admit
+	if a.HandshakeRate != 2000 || a.HandshakeBurst != 2000 {
+		t.Errorf("默认握手限流 = %v/%d, want 2000/2000", a.HandshakeRate, a.HandshakeBurst)
+	}
+	if a.RetryAfterMinSec != 1 || a.RetryAfterMaxSec != 10 {
+		t.Errorf("默认 retry_after 区间 = [%d,%d], want [1,10]", a.RetryAfterMinSec, a.RetryAfterMaxSec)
+	}
+
+	cases := []struct {
+		name    string
+		mutate  func(*AdmitConfig)
+		wantErr bool
+	}{
+		{"合法", func(*AdmitConfig) {}, false},
+		{"速率过小", func(a *AdmitConfig) { a.HandshakeRate = 0 }, true},
+		{"容量为零", func(a *AdmitConfig) { a.HandshakeBurst = 0 }, true},
+		{"retry 下界为零", func(a *AdmitConfig) { a.RetryAfterMinSec = 0 }, true},
+		{"retry 上界小于下界", func(a *AdmitConfig) { a.RetryAfterMaxSec = a.RetryAfterMinSec - 1 }, true},
+		{"retry 上下界相等", func(a *AdmitConfig) { a.RetryAfterMaxSec = a.RetryAfterMinSec }, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base()
+			tc.mutate(&cfg.Gateway.Admit)
+			err := cfg.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() err = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}

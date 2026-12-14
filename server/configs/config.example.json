@@ -88,6 +88,12 @@
     "sweep_interval": "15s",
     "route_ttl": "180s",
     "route_renew_interval": "60s",
+    "admit": {
+      "handshake_rate": 2000,
+      "handshake_burst": 2000,
+      "retry_after_min_sec": 1,
+      "retry_after_max_sec": 10
+    },
     "client": {
       "recall_window_sec": 120,
       "edit_window_sec": 900,
