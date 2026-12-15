@@ -52,13 +52,13 @@ UPDATE channels SET owner_uid = ?, updated_at = ? WHERE cid = ? AND status = 1;
 -- 解散群：只改状态，消息与事件保留到保留期结束，审计与对账需要。
 UPDATE channels SET status = 2, updated_at = ? WHERE cid = ? AND status = 1;
 
--- name: AllocChannelSeq :exec
+-- name: AllocChannelSeq :execrows
 -- 非消息事件（编辑、撤回、成员变化等）只推进 seq，不影响未读数。
 UPDATE channels
 SET max_seq = LAST_INSERT_ID(max_seq + 1), updated_at = ?
 WHERE cid = ? AND status = 1;
 
--- name: AllocChannelSeqForMessage :exec
+-- name: AllocChannelSeqForMessage :execrows
 -- message.new 专用：同时推进 msg_count / last_msg_seq / last_msg_at。
 -- MySQL 按从左到右顺序求值，last_msg_seq 拿到的是 +1 之后的值。
 UPDATE channels

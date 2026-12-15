@@ -43,7 +43,7 @@ func (q *Queries) AddChannelMember(ctx context.Context, arg AddChannelMemberPara
 	return err
 }
 
-const allocChannelSeq = `-- name: AllocChannelSeq :exec
+const allocChannelSeq = `-- name: AllocChannelSeq :execrows
 UPDATE channels
 SET max_seq = LAST_INSERT_ID(max_seq + 1), updated_at = ?
 WHERE cid = ? AND status = 1
@@ -55,12 +55,15 @@ type AllocChannelSeqParams struct {
 }
 
 // 非消息事件（编辑、撤回、成员变化等）只推进 seq，不影响未读数。
-func (q *Queries) AllocChannelSeq(ctx context.Context, arg AllocChannelSeqParams) error {
-	_, err := q.db.ExecContext(ctx, allocChannelSeq, arg.UpdatedAt, arg.Cid)
-	return err
+func (q *Queries) AllocChannelSeq(ctx context.Context, arg AllocChannelSeqParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, allocChannelSeq, arg.UpdatedAt, arg.Cid)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
-const allocChannelSeqForMessage = `-- name: AllocChannelSeqForMessage :exec
+const allocChannelSeqForMessage = `-- name: AllocChannelSeqForMessage :execrows
 UPDATE channels
 SET max_seq      = LAST_INSERT_ID(max_seq + 1),
     msg_count    = msg_count + 1,
@@ -78,9 +81,12 @@ type AllocChannelSeqForMessageParams struct {
 
 // message.new 专用：同时推进 msg_count / last_msg_seq / last_msg_at。
 // MySQL 按从左到右顺序求值，last_msg_seq 拿到的是 +1 之后的值。
-func (q *Queries) AllocChannelSeqForMessage(ctx context.Context, arg AllocChannelSeqForMessageParams) error {
-	_, err := q.db.ExecContext(ctx, allocChannelSeqForMessage, arg.LastMsgAt, arg.UpdatedAt, arg.Cid)
-	return err
+func (q *Queries) AllocChannelSeqForMessage(ctx context.Context, arg AllocChannelSeqForMessageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, allocChannelSeqForMessage, arg.LastMsgAt, arg.UpdatedAt, arg.Cid)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const countChannelMembers = `-- name: CountChannelMembers :one
