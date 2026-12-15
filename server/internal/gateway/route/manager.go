@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"sync"
 	"time"
 
@@ -167,7 +166,7 @@ func (m *Manager) Register(ctx context.Context, c conn.Conn) error {
 
 	conf := m.cfg.Get()
 	policy := conf.MultiDevice
-	class := policy.PlatformClass[strconv.Itoa(int(meta.Platform))]
+	class := policy.ClassOf(meta.Platform)
 	limit := policy.Limits[class]
 	mode := Mode(policy.Mode)
 	if mode != ModeReject {

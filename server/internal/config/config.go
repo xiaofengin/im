@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -187,6 +188,12 @@ type MultiDeviceConfig struct {
 	Mode string `json:"mode"`
 	// PlatformClass 把 platform 数值（字符串形式）映射到端类型，默认见 Default()。
 	PlatformClass map[string]string `json:"platform_class"`
+}
+
+// ClassOf 返回 platform 数值对应的端类型（由 PlatformClass 映射）。
+// 未配置的 platform 返回空串：多端计数时视作不限制，端类型过滤时视为不匹配。
+func (m MultiDeviceConfig) ClassOf(platform int32) string {
+	return m.PlatformClass[strconv.Itoa(int(platform))]
 }
 
 // GatewayConfig 是网关（长连接）配置。

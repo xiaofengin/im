@@ -19,9 +19,10 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Gateway_Uplink_FullMethodName = "/im.internal.v1.Gateway/Uplink"
-	Gateway_Push_FullMethodName   = "/im.internal.v1.Gateway/Push"
-	Gateway_Kick_FullMethodName   = "/im.internal.v1.Gateway/Kick"
+	Gateway_Uplink_FullMethodName    = "/im.internal.v1.Gateway/Uplink"
+	Gateway_Push_FullMethodName      = "/im.internal.v1.Gateway/Push"
+	Gateway_Kick_FullMethodName      = "/im.internal.v1.Gateway/Kick"
+	Gateway_Broadcast_FullMethodName = "/im.internal.v1.Gateway/Broadcast"
 )
 
 // GatewayClient is the client API for Gateway service.
@@ -30,9 +31,10 @@ const (
 type GatewayClient interface {
 	// 上行：网关把客户端帧流式转给 Logic，Logic 的响应流回网关。
 	Uplink(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[UplinkFrame, DownlinkFrame], error)
-	// 下行：Logic 主动推送 / 踢人。
+	// 下行：Logic 主动推送 / 踢人 / 广播。
 	Push(ctx context.Context, in *PushReq, opts ...grpc.CallOption) (*PushResp, error)
 	Kick(ctx context.Context, in *KickReq, opts ...grpc.CallOption) (*KickResp, error)
+	Broadcast(ctx context.Context, in *BroadcastReq, opts ...grpc.CallOption) (*BroadcastResp, error)
 }
 
 type gatewayClient struct {
@@ -76,15 +78,26 @@ func (c *gatewayClient) Kick(ctx context.Context, in *KickReq, opts ...grpc.Call
 	return out, nil
 }
 
+func (c *gatewayClient) Broadcast(ctx context.Context, in *BroadcastReq, opts ...grpc.CallOption) (*BroadcastResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BroadcastResp)
+	err := c.cc.Invoke(ctx, Gateway_Broadcast_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GatewayServer is the server API for Gateway service.
 // All implementations must embed UnimplementedGatewayServer
 // for forward compatibility.
 type GatewayServer interface {
 	// 上行：网关把客户端帧流式转给 Logic，Logic 的响应流回网关。
 	Uplink(grpc.BidiStreamingServer[UplinkFrame, DownlinkFrame]) error
-	// 下行：Logic 主动推送 / 踢人。
+	// 下行：Logic 主动推送 / 踢人 / 广播。
 	Push(context.Context, *PushReq) (*PushResp, error)
 	Kick(context.Context, *KickReq) (*KickResp, error)
+	Broadcast(context.Context, *BroadcastReq) (*BroadcastResp, error)
 	mustEmbedUnimplementedGatewayServer()
 }
 
@@ -103,6 +116,9 @@ func (UnimplementedGatewayServer) Push(context.Context, *PushReq) (*PushResp, er
 }
 func (UnimplementedGatewayServer) Kick(context.Context, *KickReq) (*KickResp, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Kick not implemented")
+}
+func (UnimplementedGatewayServer) Broadcast(context.Context, *BroadcastReq) (*BroadcastResp, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Broadcast not implemented")
 }
 func (UnimplementedGatewayServer) mustEmbedUnimplementedGatewayServer() {}
 func (UnimplementedGatewayServer) testEmbeddedByValue()                 {}
@@ -168,6 +184,24 @@ func _Gateway_Kick_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Gateway_Broadcast_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BroadcastReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayServer).Broadcast(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Gateway_Broadcast_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayServer).Broadcast(ctx, req.(*BroadcastReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Gateway_ServiceDesc is the grpc.ServiceDesc for Gateway service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -182,6 +216,10 @@ var Gateway_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Kick",
 			Handler:    _Gateway_Kick_Handler,
+		},
+		{
+			MethodName: "Broadcast",
+			Handler:    _Gateway_Broadcast_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

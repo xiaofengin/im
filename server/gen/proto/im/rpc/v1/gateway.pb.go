@@ -357,6 +357,7 @@ type KickReq struct {
 	Uid           string                 `protobuf:"bytes,1,opt,name=uid,proto3" json:"uid,omitempty"`
 	DeviceClass   string                 `protobuf:"bytes,2,opt,name=device_class,json=deviceClass,proto3" json:"device_class,omitempty"` // 可选
 	Reason        uint32                 `protobuf:"varint,3,opt,name=reason,proto3" json:"reason,omitempty"`                             // CloseCode
+	DeviceId      string                 `protobuf:"bytes,4,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`          // 可选：只踢指定设备（跨网关同设备替换等场景）
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -412,6 +413,13 @@ func (x *KickReq) GetReason() uint32 {
 	return 0
 }
 
+func (x *KickReq) GetDeviceId() string {
+	if x != nil {
+		return x.DeviceId
+	}
+	return ""
+}
+
 type KickResp struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kicked        uint32                 `protobuf:"varint,1,opt,name=kicked,proto3" json:"kicked,omitempty"`
@@ -456,6 +464,104 @@ func (x *KickResp) GetKicked() uint32 {
 	return 0
 }
 
+// Logic → Gateway：向本网关的全部在线连接广播事件（如系统公告）。
+// 与 Push 的区别是不用列举目标，由网关本地遍历全部在线连接扇出。
+type BroadcastReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Events        *v1.EventPush          `protobuf:"bytes,1,opt,name=events,proto3" json:"events,omitempty"`
+	DeviceClass   string                 `protobuf:"bytes,2,opt,name=device_class,json=deviceClass,proto3" json:"device_class,omitempty"` // 可选：只广播给某端类型（mobile/pc/web）；空 = 全部
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastReq) Reset() {
+	*x = BroadcastReq{}
+	mi := &file_im_internal_v1_gateway_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastReq) ProtoMessage() {}
+
+func (x *BroadcastReq) ProtoReflect() protoreflect.Message {
+	mi := &file_im_internal_v1_gateway_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastReq.ProtoReflect.Descriptor instead.
+func (*BroadcastReq) Descriptor() ([]byte, []int) {
+	return file_im_internal_v1_gateway_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *BroadcastReq) GetEvents() *v1.EventPush {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+func (x *BroadcastReq) GetDeviceClass() string {
+	if x != nil {
+		return x.DeviceClass
+	}
+	return ""
+}
+
+type BroadcastResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Delivered     uint32                 `protobuf:"varint,1,opt,name=delivered,proto3" json:"delivered,omitempty"` // 送达的连接数
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastResp) Reset() {
+	*x = BroadcastResp{}
+	mi := &file_im_internal_v1_gateway_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastResp) ProtoMessage() {}
+
+func (x *BroadcastResp) ProtoReflect() protoreflect.Message {
+	mi := &file_im_internal_v1_gateway_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastResp.ProtoReflect.Descriptor instead.
+func (*BroadcastResp) Descriptor() ([]byte, []int) {
+	return file_im_internal_v1_gateway_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *BroadcastResp) GetDelivered() uint32 {
+	if x != nil {
+		return x.Delivered
+	}
+	return 0
+}
+
 type Empty struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -464,7 +570,7 @@ type Empty struct {
 
 func (x *Empty) Reset() {
 	*x = Empty{}
-	mi := &file_im_internal_v1_gateway_proto_msgTypes[7]
+	mi := &file_im_internal_v1_gateway_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -476,7 +582,7 @@ func (x *Empty) String() string {
 func (*Empty) ProtoMessage() {}
 
 func (x *Empty) ProtoReflect() protoreflect.Message {
-	mi := &file_im_internal_v1_gateway_proto_msgTypes[7]
+	mi := &file_im_internal_v1_gateway_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -489,7 +595,7 @@ func (x *Empty) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Empty.ProtoReflect.Descriptor instead.
 func (*Empty) Descriptor() ([]byte, []int) {
-	return file_im_internal_v1_gateway_proto_rawDescGZIP(), []int{7}
+	return file_im_internal_v1_gateway_proto_rawDescGZIP(), []int{9}
 }
 
 var File_im_internal_v1_gateway_proto protoreflect.FileDescriptor
@@ -520,18 +626,25 @@ const file_im_internal_v1_gateway_proto_rawDesc = "" +
 	"\atargets\x18\x01 \x03(\v2\x1a.im.internal.v1.PushTargetR\atargets\x12.\n" +
 	"\x06events\x18\x02 \x01(\v2\x16.im.event.v1.EventPushR\x06events\"(\n" +
 	"\bPushResp\x12\x1c\n" +
-	"\tdelivered\x18\x01 \x01(\rR\tdelivered\"V\n" +
+	"\tdelivered\x18\x01 \x01(\rR\tdelivered\"s\n" +
 	"\aKickReq\x12\x10\n" +
 	"\x03uid\x18\x01 \x01(\tR\x03uid\x12!\n" +
 	"\fdevice_class\x18\x02 \x01(\tR\vdeviceClass\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\rR\x06reason\"\"\n" +
+	"\x06reason\x18\x03 \x01(\rR\x06reason\x12\x1b\n" +
+	"\tdevice_id\x18\x04 \x01(\tR\bdeviceId\"\"\n" +
 	"\bKickResp\x12\x16\n" +
-	"\x06kicked\x18\x01 \x01(\rR\x06kicked\"\a\n" +
-	"\x05Empty2\xc9\x01\n" +
+	"\x06kicked\x18\x01 \x01(\rR\x06kicked\"a\n" +
+	"\fBroadcastReq\x12.\n" +
+	"\x06events\x18\x01 \x01(\v2\x16.im.event.v1.EventPushR\x06events\x12!\n" +
+	"\fdevice_class\x18\x02 \x01(\tR\vdeviceClass\"-\n" +
+	"\rBroadcastResp\x12\x1c\n" +
+	"\tdelivered\x18\x01 \x01(\rR\tdelivered\"\a\n" +
+	"\x05Empty2\x93\x02\n" +
 	"\aGateway\x12H\n" +
 	"\x06Uplink\x12\x1b.im.internal.v1.UplinkFrame\x1a\x1d.im.internal.v1.DownlinkFrame(\x010\x01\x129\n" +
 	"\x04Push\x12\x17.im.internal.v1.PushReq\x1a\x18.im.internal.v1.PushResp\x129\n" +
-	"\x04Kick\x12\x17.im.internal.v1.KickReq\x1a\x18.im.internal.v1.KickRespB>Z<github.com/xiaofeng/im/server/gen/proto/im/rpc/v1;internalv1b\x06proto3"
+	"\x04Kick\x12\x17.im.internal.v1.KickReq\x1a\x18.im.internal.v1.KickResp\x12H\n" +
+	"\tBroadcast\x12\x1c.im.internal.v1.BroadcastReq\x1a\x1d.im.internal.v1.BroadcastRespB>Z<github.com/xiaofeng/im/server/gen/proto/im/rpc/v1;internalv1b\x06proto3"
 
 var (
 	file_im_internal_v1_gateway_proto_rawDescOnce sync.Once
@@ -545,7 +658,7 @@ func file_im_internal_v1_gateway_proto_rawDescGZIP() []byte {
 	return file_im_internal_v1_gateway_proto_rawDescData
 }
 
-var file_im_internal_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_im_internal_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_im_internal_v1_gateway_proto_goTypes = []any{
 	(*UplinkFrame)(nil),   // 0: im.internal.v1.UplinkFrame
 	(*DownlinkFrame)(nil), // 1: im.internal.v1.DownlinkFrame
@@ -554,23 +667,28 @@ var file_im_internal_v1_gateway_proto_goTypes = []any{
 	(*PushResp)(nil),      // 4: im.internal.v1.PushResp
 	(*KickReq)(nil),       // 5: im.internal.v1.KickReq
 	(*KickResp)(nil),      // 6: im.internal.v1.KickResp
-	(*Empty)(nil),         // 7: im.internal.v1.Empty
-	(*v1.EventPush)(nil),  // 8: im.event.v1.EventPush
+	(*BroadcastReq)(nil),  // 7: im.internal.v1.BroadcastReq
+	(*BroadcastResp)(nil), // 8: im.internal.v1.BroadcastResp
+	(*Empty)(nil),         // 9: im.internal.v1.Empty
+	(*v1.EventPush)(nil),  // 10: im.event.v1.EventPush
 }
 var file_im_internal_v1_gateway_proto_depIdxs = []int32{
-	2, // 0: im.internal.v1.PushReq.targets:type_name -> im.internal.v1.PushTarget
-	8, // 1: im.internal.v1.PushReq.events:type_name -> im.event.v1.EventPush
-	0, // 2: im.internal.v1.Gateway.Uplink:input_type -> im.internal.v1.UplinkFrame
-	3, // 3: im.internal.v1.Gateway.Push:input_type -> im.internal.v1.PushReq
-	5, // 4: im.internal.v1.Gateway.Kick:input_type -> im.internal.v1.KickReq
-	1, // 5: im.internal.v1.Gateway.Uplink:output_type -> im.internal.v1.DownlinkFrame
-	4, // 6: im.internal.v1.Gateway.Push:output_type -> im.internal.v1.PushResp
-	6, // 7: im.internal.v1.Gateway.Kick:output_type -> im.internal.v1.KickResp
-	5, // [5:8] is the sub-list for method output_type
-	2, // [2:5] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	2,  // 0: im.internal.v1.PushReq.targets:type_name -> im.internal.v1.PushTarget
+	10, // 1: im.internal.v1.PushReq.events:type_name -> im.event.v1.EventPush
+	10, // 2: im.internal.v1.BroadcastReq.events:type_name -> im.event.v1.EventPush
+	0,  // 3: im.internal.v1.Gateway.Uplink:input_type -> im.internal.v1.UplinkFrame
+	3,  // 4: im.internal.v1.Gateway.Push:input_type -> im.internal.v1.PushReq
+	5,  // 5: im.internal.v1.Gateway.Kick:input_type -> im.internal.v1.KickReq
+	7,  // 6: im.internal.v1.Gateway.Broadcast:input_type -> im.internal.v1.BroadcastReq
+	1,  // 7: im.internal.v1.Gateway.Uplink:output_type -> im.internal.v1.DownlinkFrame
+	4,  // 8: im.internal.v1.Gateway.Push:output_type -> im.internal.v1.PushResp
+	6,  // 9: im.internal.v1.Gateway.Kick:output_type -> im.internal.v1.KickResp
+	8,  // 10: im.internal.v1.Gateway.Broadcast:output_type -> im.internal.v1.BroadcastResp
+	7,  // [7:11] is the sub-list for method output_type
+	3,  // [3:7] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_im_internal_v1_gateway_proto_init() }
@@ -584,7 +702,7 @@ func file_im_internal_v1_gateway_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_im_internal_v1_gateway_proto_rawDesc), len(file_im_internal_v1_gateway_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

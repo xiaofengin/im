@@ -51,10 +51,22 @@ message KickReq {
   string uid = 1;
   string device_class = 2;  // 可选
   uint32 reason = 3;        // CloseCode
+  string device_id = 4;     // 可选：只踢指定设备（跨网关同设备替换等场景）
 }
 
 message KickResp {
   uint32 kicked = 1;
+}
+
+// Logic → Gateway：向本网关的全部在线连接广播事件（如系统公告）。
+// 与 Push 的区别是不用列举目标，由网关本地遍历全部在线连接扇出。
+message BroadcastReq {
+  .im.event.v1.EventPush events = 1;
+  string device_class = 2;      // 可选：只广播给某端类型（mobile/pc/web）；空 = 全部
+}
+
+message BroadcastResp {
+  uint32 delivered = 1;         // 送达的连接数
 }
 
 message Empty {}
@@ -62,7 +74,8 @@ message Empty {}
 service Gateway {
   // 上行：网关把客户端帧流式转给 Logic，Logic 的响应流回网关。
   rpc Uplink(stream UplinkFrame) returns (stream DownlinkFrame);
-  // 下行：Logic 主动推送 / 踢人。
+  // 下行：Logic 主动推送 / 踢人 / 广播。
   rpc Push(PushReq) returns (PushResp);
   rpc Kick(KickReq) returns (KickResp);
+  rpc Broadcast(BroadcastReq) returns (BroadcastResp);
 }

@@ -325,3 +325,20 @@ func TestUplinkConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+// ClassOf：platform 数值 → 配置中的端类型。
+func TestMultiDeviceClassOf(t *testing.T) {
+	m := Default().MultiDevice
+	if got := m.ClassOf(1); got != "mobile" {
+		t.Errorf("iOS ClassOf = %q, want mobile", got)
+	}
+	if got := m.ClassOf(4); got != "pc" {
+		t.Errorf("Windows ClassOf = %q, want pc", got)
+	}
+	if got := m.ClassOf(7); got != "web" {
+		t.Errorf("Web ClassOf = %q, want web", got)
+	}
+	if got := m.ClassOf(99); got != "" {
+		t.Errorf("未配置 platform ClassOf = %q, want 空", got)
+	}
+}
