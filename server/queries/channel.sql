@@ -116,5 +116,9 @@ UPDATE channel_members SET role = ? WHERE cid = ? AND uid = ?;
 -- name: MuteChannelMember :exec
 UPDATE channel_members SET muted_until = ? WHERE cid = ? AND uid = ?;
 
+-- name: ListChannelMemberUIDs :many
+-- 在线扩散（fanout）等只读成员 uid 的场景，按 uid 排序保证输出稳定。
+SELECT uid FROM channel_members WHERE cid = ? ORDER BY uid;
+
 -- name: CountChannelMembers :one
 SELECT COUNT(*) AS member_count FROM channel_members WHERE cid = ?;

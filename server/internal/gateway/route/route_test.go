@@ -857,3 +857,46 @@ func TestManagerRapidReconnect1000RouteLatest(t *testing.T) {
 		t.Fatalf("最终本地索引 %d 条，want conn %d", len(conns), prev.ID())
 	}
 }
+
+func TestLookupMany(t *testing.T) {
+	mr, reg := newRegistry(t)
+	ctx := context.Background()
+
+	// 空列表直接返回空 map。
+	empty, err := reg.LookupMany(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("LookupMany(nil) = %v, %v", empty, err)
+	}
+
+	register(t, reg, "u1", "d1", info("gw-1", 1, 1), "mobile", 1, route.ModeKick)
+	register(t, reg, "u1", "d2", info("gw-2", 2, 2), "pc", 1, route.ModeKick)
+	register(t, reg, "u2", "d1", info("gw-1", 3, 3), "mobile", 1, route.ModeKick)
+	mr.HSet(route.KeyPrefix+"u2", "bad", "not-json")
+
+	got, err := reg.LookupMany(ctx, []string{"u1", "u2", "u3"})
+	if err != nil {
+		t.Fatalf("LookupMany: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("应返回 2 个有路由的用户, got %v", got)
+	}
+	if len(got["u1"]) != 2 {
+		t.Fatalf("u1 路由数 = %d, want 2", len(got["u1"]))
+	}
+	if got["u1"][0].GW != "gw-1" || got["u1"][1].GW != "gw-2" {
+		t.Errorf("u1 应按 LoginAt 排序: %+v", got["u1"])
+	}
+	if len(got["u2"]) != 1 || got["u2"][0].GW != "gw-1" {
+		t.Errorf("u2 应跳过损坏字段并保留有效路由: %+v", got["u2"])
+	}
+	if _, ok := got["u3"]; ok {
+		t.Error("离线用户不应出现在结果中")
+	}
+
+	// 上下文取消时返回错误。
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := reg.LookupMany(cctx, []string{"u1"}); err == nil {
+		t.Error("取消的 ctx 应返回错误")
+	}
+}

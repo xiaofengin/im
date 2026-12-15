@@ -8,16 +8,21 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/redis/go-redis/v9"
 	clientv3 "go.etcd.io/etcd/client/v3"
 
 	framev1 "github.com/xiaofeng/im/server/gen/proto/im/frame/v1"
 	"github.com/xiaofeng/im/server/internal/config"
 	"github.com/xiaofeng/im/server/internal/discovery"
+	"github.com/xiaofeng/im/server/internal/gateway/downlink"
+	"github.com/xiaofeng/im/server/internal/gateway/route"
 	logicpkg "github.com/xiaofeng/im/server/internal/logic"
 	"github.com/xiaofeng/im/server/internal/logic/channeltype"
+	"github.com/xiaofeng/im/server/internal/logic/fanout"
 	messagepkg "github.com/xiaofeng/im/server/internal/logic/message"
 	"github.com/xiaofeng/im/server/internal/logic/seqgen"
 	"github.com/xiaofeng/im/server/pkg/snowflake"
@@ -36,6 +41,9 @@ type logicRole struct {
 	etcdCli *clientv3.Client
 	alloc   *etcdnode.Allocator
 	db      *sql.DB
+	redis   redis.UniversalClient
+	pool    *downlink.ClientPool
+	watchWG sync.WaitGroup
 	started bool
 	stopped bool
 }
@@ -80,8 +88,12 @@ func (r *logicRole) Start(ctx context.Context) error {
 	log = log.With("role", "logic")
 	r.log = log
 
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+
 	var closers []func()
 	cleanup := func() {
+		lifeCancel()
+		r.watchWG.Wait()
 		for i := len(closers) - 1; i >= 0; i-- {
 			closers[i]()
 		}
@@ -148,6 +160,45 @@ func (r *logicRole) Start(ctx context.Context) error {
 		return fail(fmt.Errorf("logic: MySQL 不可达: %w", err))
 	}
 
+	// Redis：在线路由查询（fanout 查路由表）。
+	rc := newRedisClient(conf.Redis)
+	closers = append(closers, func() { _ = rc.Close() })
+	routeReg, err := route.NewRegistry(rc)
+	if err != nil {
+		return fail(fmt.Errorf("logic: 创建路由查询器: %w", err))
+	}
+
+	// 服务发现：监听网关实例列表，供 fanout 解析目标网关 gRPC 地址。
+	directory := discovery.NewDirectory()
+	watcher, err := discovery.NewWatcher(etcdCli, discovery.WatcherOptions{
+		Prefix: conf.Etcd.Prefix,
+		Logger: log,
+	})
+	if err != nil {
+		return fail(fmt.Errorf("logic: 创建服务发现: %w", err))
+	}
+	r.watchWG.Go(func() {
+		if err := watcher.WatchInto(lifeCtx, discovery.ServiceGateway, directory); err != nil && lifeCtx.Err() == nil {
+			log.Warn("Logic 监听网关实例变化失败", "err", err)
+		}
+	})
+	pool, err := downlink.NewClientPool(downlink.ClientPoolOptions{
+		Resolver: directory,
+		Logger:   log,
+	})
+	if err != nil {
+		return fail(fmt.Errorf("logic: 创建网关客户端池: %w", err))
+	}
+	closers = append(closers, func() { _ = pool.Close() })
+	publisher, err := fanout.New(fanout.Options{
+		Routes:  routeReg,
+		Clients: pool,
+		Logger:  log,
+	})
+	if err != nil {
+		return fail(fmt.Errorf("logic: 创建在线投递器: %w", err))
+	}
+
 	// 频道类型配置（感知 config.Store 热更新）。
 	types, err := channeltype.New(provider, log)
 	if err != nil {
@@ -158,10 +209,12 @@ func (r *logicRole) Start(ctx context.Context) error {
 		return fail(err)
 	}
 	msgSvc, err := messagepkg.New(messagepkg.Options{
-		Store:  msgStore,
-		IDs:    node,
-		Config: provider,
-		Types:  types,
+		Store:     msgStore,
+		IDs:       node,
+		Config:    provider,
+		Types:     types,
+		Publisher: publisher,
+		Logger:    log,
 	})
 	if err != nil {
 		return fail(err)
@@ -191,19 +244,20 @@ func (r *logicRole) Start(ctx context.Context) error {
 		return fail(err)
 	}
 
-	roleCtx, cancel := context.WithCancel(context.Background())
 	r.srv = srv
-	r.cancel = cancel
+	r.cancel = lifeCancel
 	r.etcdCli = etcdCli
 	r.alloc = alloc
 	r.db = db
+	r.redis = rc
+	r.pool = pool
 	r.started = true
 
 	go func() {
 		select {
 		case err := <-srv.Fatal():
 			r.reportFatal(err)
-		case <-roleCtx.Done():
+		case <-lifeCtx.Done():
 		}
 	}()
 	if alloc != nil {
@@ -211,7 +265,7 @@ func (r *logicRole) Start(ctx context.Context) error {
 			select {
 			case <-alloc.Lost():
 				r.reportFatal(errors.New("logic: snowflake 节点号租约丢失"))
-			case <-roleCtx.Done():
+			case <-lifeCtx.Done():
 			}
 		}()
 	}
@@ -233,6 +287,7 @@ func (r *logicRole) Stop(ctx context.Context) error {
 	if r.cancel != nil {
 		r.cancel()
 	}
+	r.watchWG.Wait()
 	var errs []error
 	if r.srv != nil {
 		if err := r.srv.Stop(ctx); err != nil {
@@ -244,11 +299,19 @@ func (r *logicRole) Stop(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("logic: 释放 snowflake 节点号: %w", err))
 		}
 	}
+	if r.pool != nil {
+		if err := r.pool.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("logic: 关闭网关客户端池: %w", err))
+		}
+	}
 	if r.etcdCli != nil {
 		_ = r.etcdCli.Close()
 	}
 	if r.db != nil {
 		_ = r.db.Close()
+	}
+	if r.redis != nil {
+		_ = r.redis.Close()
 	}
 	return errors.Join(errs...)
 }

@@ -16,13 +16,18 @@
 //
 // 并发重复请求（同一幂等键同时到达）依赖 messages.uk_client 唯一索引：
 // 败者命中唯一键冲突（ErrDuplicateKey）后回滚事务，重新查出胜者写入的消息并
-// 返回相同的 ACK。消息事件的下发（fanout）由 P3-6 负责，本包只完成同步链路。
+// 返回相同的 ACK。
+//
+// 落库成功后，若配置了 EventPublisher，会在后台异步执行在线扩散（P3-6）：
+// 查成员在线路由 → 按网关聚合 → 批量 Push 完整事件；投递失败不影响 ACK。
 package message
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -30,6 +35,7 @@ import (
 
 	channelv1 "github.com/xiaofeng/im/server/gen/proto/im/channel/v1"
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
+	eventv1 "github.com/xiaofeng/im/server/gen/proto/im/event/v1"
 	messagev1 "github.com/xiaofeng/im/server/gen/proto/im/message/v1"
 	"github.com/xiaofeng/im/server/internal/config"
 	"github.com/xiaofeng/im/server/internal/logic"
@@ -45,6 +51,9 @@ const (
 	maxClientMsgIDLen = 64
 	maxCommandTextLen = 500
 	fallbackTextMax   = 5000
+	// fanoutTimeout 是异步在线投递的总超时（查路由 + 各网关 Push）。
+	// 不阻塞 ACK；超时或失败只影响实时推送，客户端仍可通过 sync 补齐。
+	fanoutTimeout = 5 * time.Second
 )
 
 // ConfigProvider 返回当前生效配置（*config.Store / 角色 configProvider 满足）。
@@ -62,12 +71,22 @@ type IDGenerator interface {
 	Next() (int64, error)
 }
 
+// EventPublisher 是在线事件扩散能力（*fanout.Publisher 满足）。
+// 可为 nil：只写库不实时推送（单元测试或暂未装配 fanout 时）。
+type EventPublisher interface {
+	PublishEvent(ctx context.Context, recipients []string, event *eventv1.Event) error
+}
+
 // Options 是 New 的参数。Store、IDs、Config、Types 均必填。
 type Options struct {
 	Store  Store
 	IDs    IDGenerator
 	Config ConfigProvider
 	Types  TypeProvider
+	// Publisher 是异步在线投递（fanout），可为 nil。
+	Publisher EventPublisher
+	// Logger 可为 nil。
+	Logger *slog.Logger
 	// Clock 注入时钟，仅供测试；默认 time.Now。
 	Clock func() time.Time
 }
@@ -78,6 +97,8 @@ type Service struct {
 	ids   IDGenerator
 	cfg   ConfigProvider
 	types TypeProvider
+	pub   EventPublisher
+	log   *slog.Logger
 	clock func() time.Time
 }
 
@@ -99,11 +120,17 @@ func New(opts Options) (*Service, error) {
 	if clock == nil {
 		clock = time.Now
 	}
+	log := opts.Logger
+	if log == nil {
+		log = slog.Default()
+	}
 	return &Service{
 		store: opts.Store,
 		ids:   opts.IDs,
 		cfg:   opts.Config,
 		types: opts.Types,
+		pub:   opts.Publisher,
+		log:   log,
 		clock: clock,
 	}, nil
 }
@@ -124,6 +151,9 @@ func (s *Service) Handle(ctx context.Context, req *logic.Request) (proto.Message
 func (s *Service) Send(ctx context.Context, senderUID string, req *messagev1.SendMsgReq) (*messagev1.SendMsgResp, error) {
 	if s == nil {
 		return nil, errs.Wrap(errors.New("message: Service 未初始化"), commonv1.Code_CODE_INTERNAL_ERROR, "")
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	if req == nil {
 		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "请求不能为空")
@@ -199,13 +229,61 @@ func (s *Service) Send(ctx context.Context, senderUID string, req *messagev1.Sen
 		}
 		return nil, wrapInternal(err)
 	}
-	return &messagev1.SendMsgResp{
+	resp := &messagev1.SendMsgResp{
 		Cid:         req.Cid,
 		Seq:         out.Seq,
 		MsgId:       msgID,
 		CreatedAt:   out.CreatedAt,
 		ClientMsgId: req.ClientMsgId,
-	}, nil
+	}
+	// 异步在线投递，不阻塞 ACK；失败不影响已落库的消息。
+	s.publishAsync(ctx, ch, senderUID, out.Event)
+	return resp, nil
+}
+
+// publishAsync 在后台把刚落库的完整事件推给频道成员的在线设备。
+// 使用脱离请求取消/超时的上下文（handler 返回后请求 ctx 会被取消），
+// 带独立总超时，防止慢网关堆积 goroutine。
+func (s *Service) publishAsync(ctx context.Context, ch *sqlcgen.Channel, senderUID string, event *eventv1.Event) {
+	if s.pub == nil || ch == nil || event == nil {
+		return
+	}
+	base := context.WithoutCancel(ctx)
+	go func() {
+		fctx, cancel := context.WithTimeout(base, fanoutTimeout)
+		defer cancel()
+		recipients, err := s.recipients(fctx, ch, senderUID)
+		if err != nil {
+			s.log.WarnContext(fctx, "fanout 解析接收者失败", "cid", ch.Cid, "err", err)
+			return
+		}
+		if len(recipients) == 0 {
+			return
+		}
+		// Publisher 的 PublishEvent 内部会记录投递失败日志。
+		_ = s.pub.PublishEvent(fctx, recipients, event)
+	}()
+}
+
+// recipients 返回应接收该频道事件的成员 uid（含发送者本人的其他在线设备）。
+func (s *Service) recipients(ctx context.Context, ch *sqlcgen.Channel, senderUID string) ([]string, error) {
+	switch channelv1.ConvType(ch.Type) {
+	case channelv1.ConvType_CONV_TYPE_SINGLE:
+		a, b, err := channel.ParseSingleCID(ch.Cid)
+		if err != nil {
+			return nil, fmt.Errorf("message: 解析单聊 cid %s: %w", ch.Cid, err)
+		}
+		return []string{a, b}, nil
+	case channelv1.ConvType_CONV_TYPE_GROUP:
+		return s.store.ListChannelMemberUIDs(ctx, ch.Cid)
+	case channelv1.ConvType_CONV_TYPE_SYSTEM:
+		if uid, ok := strings.CutPrefix(ch.Cid, "n:"); ok && uid != "" {
+			return []string{uid}, nil
+		}
+		return nil, nil
+	default:
+		return nil, nil
+	}
 }
 
 func respFromStored(m *sqlcgen.Message) *messagev1.SendMsgResp {

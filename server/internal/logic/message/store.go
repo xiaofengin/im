@@ -29,6 +29,8 @@ type Store interface {
 	GetChannel(ctx context.Context, cid string) (*sqlcgen.Channel, error)
 	// GetChannelMember 查询群成员；不存在返回 (nil, nil)。
 	GetChannelMember(ctx context.Context, cid, uid string) (*sqlcgen.ChannelMember, error)
+	// ListChannelMemberUIDs 返回群成员 uid 列表（按 uid 排序），用于在线扩散。
+	ListChannelMemberUIDs(ctx context.Context, cid string) ([]string, error)
 	// SendMessage 在一个事务内完成 seq 分配与消息/事件/已读落库。
 	SendMessage(ctx context.Context, in SendInput) (*SendOutput, error)
 }
@@ -50,6 +52,9 @@ type SendOutput struct {
 	Seq       uint64
 	MsgIndex  uint64
 	CreatedAt int64
+	// Event 是写入 channel_events 的完整事件，供在线扩散（fanout）直接复用，
+	// 保证实时推送与离线同步看到的是同一份事件。
+	Event *eventv1.Event
 }
 
 // MySQLStore 基于 MySQL 实现 Store。发送消息时在单一 READ COMMITTED 事务内
@@ -108,6 +113,15 @@ func (s *MySQLStore) GetChannelMember(ctx context.Context, cid, uid string) (*sq
 		return nil, fmt.Errorf("message: 查询群成员(%s, %s): %w", cid, uid, err)
 	}
 	return &m, nil
+}
+
+func (s *MySQLStore) ListChannelMemberUIDs(ctx context.Context, cid string) ([]string, error) {
+	q := sqlcgen.New(s.db)
+	uids, err := q.ListChannelMemberUIDs(ctx, cid)
+	if err != nil {
+		return nil, fmt.Errorf("message: 查询群成员列表(%s): %w", cid, err)
+	}
+	return uids, nil
 }
 
 // SendMessage 在单个事务内完成：
@@ -211,7 +225,20 @@ func (s *MySQLStore) SendMessage(ctx context.Context, in SendInput) (*SendOutput
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("message: 提交事务: %w", err)
 	}
-	return &SendOutput{Seq: seq, MsgIndex: msgIndex, CreatedAt: in.Now}, nil
+	return &SendOutput{
+		Seq:       seq,
+		MsgIndex:  msgIndex,
+		CreatedAt: in.Now,
+		Event: &eventv1.Event{
+			Type:        eventv1.EventType_EVENT_MESSAGE_NEW,
+			Cid:         in.CID,
+			ChannelSeq:  seq,
+			MsgIndex:    msgIndex,
+			OperatorUid: in.SenderUID,
+			CreatedAt:   in.Now,
+			Payload:     &eventv1.Event_MessageNew{MessageNew: msg},
+		},
+	}, nil
 }
 
 func isDuplicateKey(err error) bool {

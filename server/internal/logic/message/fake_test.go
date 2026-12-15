@@ -589,6 +589,21 @@ func (c *msgFakeConn) QueryContext(ctx context.Context, query string, args []dri
 	case strings.Contains(q, "SELECT LAST_INSERT_ID() AS seq"):
 		return &msgFakeRows{cols: []string{"seq"}, rows: [][]driver.Value{{c.lastID}}}, nil
 
+	case strings.Contains(q, "FROM channel_members WHERE cid = ? ORDER BY uid"):
+		cid := argStr(args, 0)
+		var uids []string
+		for k := range c.db.members {
+			if k.cid == cid {
+				uids = append(uids, k.uid)
+			}
+		}
+		sort.Strings(uids)
+		rows := make([][]driver.Value, 0, len(uids))
+		for _, uid := range uids {
+			rows = append(rows, []driver.Value{uid})
+		}
+		return &msgFakeRows{cols: []string{"uid"}, rows: rows}, nil
+
 	case strings.Contains(q, "FROM channel_members WHERE cid = ? AND uid = ?"):
 		if c.db.failGetMember != nil {
 			return nil, c.db.failGetMember

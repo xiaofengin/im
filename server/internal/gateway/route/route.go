@@ -249,6 +249,47 @@ func (r *Registry) Lookup(ctx context.Context, uid string) ([]RouteInfo, error) 
 	if err != nil {
 		return nil, fmt.Errorf("route: 查询 %s: %w", uid, err)
 	}
+	return parseRouteHash(m), nil
+}
+
+const lookupBatch = 1000
+
+// LookupMany 批量查询多个用户的路由（pipeline HGETALL，每批 1000 个用户）。
+//
+// 返回值只包含有在线路由的用户；每个用户的 RouteInfo 顺序与 Lookup 一致
+// （按 LoginAt、ConnID 升序）。损坏字段同样被跳过。任一命令出错返回错误。
+func (r *Registry) LookupMany(ctx context.Context, uids []string) (map[string][]RouteInfo, error) {
+	out := make(map[string][]RouteInfo, len(uids))
+	if len(uids) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(uids); start += lookupBatch {
+		end := min(start+lookupBatch, len(uids))
+		batch := uids[start:end]
+		pipe := r.client.Pipeline()
+		cmds := make([]*redis.MapStringStringCmd, len(batch))
+		for i, uid := range batch {
+			cmds[i] = pipe.HGetAll(ctx, key(uid))
+		}
+		if _, err := pipe.Exec(ctx); err != nil {
+			return nil, fmt.Errorf("route: 批量查询 %d 个用户: %w", end-start, err)
+		}
+		for i, cmd := range cmds {
+			m, err := cmd.Result()
+			if err != nil {
+				return nil, fmt.Errorf("route: 查询 %s: %w", batch[i], err)
+			}
+			if infos := parseRouteHash(m); len(infos) > 0 {
+				out[batch[i]] = infos
+			}
+		}
+	}
+	return out, nil
+}
+
+// parseRouteHash 把 Hash 中的 JSON 值解析为按登录时间排序的路由列表，
+// 跳过无法解析的损坏字段。
+func parseRouteHash(m map[string]string) []RouteInfo {
 	out := make([]RouteInfo, 0, len(m))
 	for _, v := range m {
 		var ri RouteInfo
@@ -263,7 +304,7 @@ func (r *Registry) Lookup(ctx context.Context, uid string) ([]RouteInfo, error) 
 		}
 		return out[i].LoginAt < out[j].LoginAt
 	})
-	return out, nil
+	return out
 }
 
 // registerScript 原子完成「读 → 判定 → 写」。

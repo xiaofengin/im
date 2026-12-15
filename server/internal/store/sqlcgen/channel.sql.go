@@ -346,6 +346,34 @@ func (q *Queries) LastInsertID(ctx context.Context) (int64, error) {
 	return seq, err
 }
 
+const listChannelMemberUIDs = `-- name: ListChannelMemberUIDs :many
+SELECT uid FROM channel_members WHERE cid = ? ORDER BY uid
+`
+
+// 在线扩散（fanout）等只读成员 uid 的场景，按 uid 排序保证输出稳定。
+func (q *Queries) ListChannelMemberUIDs(ctx context.Context, cid string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listChannelMemberUIDs, cid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var uid string
+		if err := rows.Scan(&uid); err != nil {
+			return nil, err
+		}
+		items = append(items, uid)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChannelMembers = `-- name: ListChannelMembers :many
 SELECT cid, uid, role, muted_until, inviter_uid, joined_seq, joined_at
 FROM channel_members
