@@ -9,6 +9,34 @@ import (
 	"context"
 )
 
+const advanceConversationRead = `-- name: AdvanceConversationRead :exec
+UPDATE user_conversations
+SET read_seq      = GREATEST(read_seq, ?),
+    read_msg_index = GREATEST(read_msg_index, ?),
+    updated_at     = ?
+WHERE uid = ? AND cid = ?
+`
+
+type AdvanceConversationReadParams struct {
+	Seq       interface{}
+	MsgIndex  interface{}
+	UpdatedAt int64
+	Uid       string
+	Cid       string
+}
+
+// 发送消息后推进发送者自己的已读位置；只前进不回退（GREATEST）。
+func (q *Queries) AdvanceConversationRead(ctx context.Context, arg AdvanceConversationReadParams) error {
+	_, err := q.db.ExecContext(ctx, advanceConversationRead,
+		arg.Seq,
+		arg.MsgIndex,
+		arg.UpdatedAt,
+		arg.Uid,
+		arg.Cid,
+	)
+	return err
+}
+
 const allocUserSeq = `-- name: AllocUserSeq :exec
 INSERT INTO user_seqs (uid, max_seq, updated_at)
 VALUES (?, LAST_INSERT_ID(1), ?)

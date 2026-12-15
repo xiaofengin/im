@@ -1,0 +1,382 @@
+// Package message 实现消息发送主链路（P3-5 起）。
+//
+// # SEND_MSG（cmd 200）流程
+//
+//  1. 参数校验：cid、client_msg_id、消息类型与内容；
+//  2. 幂等检查：按 (cid, sender, client_msg_id) 查询 messages，命中直接返回原
+//     seq / msg_id / created_at（重复请求、断线重试不会重复写入）；
+//  3. 内容校验：按消息类型解码对应 Content，文本/命令消息检查长度；
+//  4. 发送前校验：会话存在且状态正常，当前用户是成员，频道类型允许用户发送；
+//  5. 生成 msg_id（Snowflake）；
+//  6. 事务落库（MySQLStore.SendMessage）：
+//     - seqgen 在事务内分配 channel_seq，同时推进 msg_count / last_msg_seq / last_msg_at；
+//     - 写 messages、channel_events（payload 为完整 Event{type=message.new, payload=Message}）；
+//     - 推进发送者自己的 user_conversations.read_seq / read_msg_index；
+//  7. 返回 ACK（SendMsgResp）。
+//
+// 并发重复请求（同一幂等键同时到达）依赖 messages.uk_client 唯一索引：
+// 败者命中唯一键冲突（ErrDuplicateKey）后回滚事务，重新查出胜者写入的消息并
+// 返回相同的 ACK。消息事件的下发（fanout）由 P3-6 负责，本包只完成同步链路。
+package message
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+	"unicode/utf8"
+
+	"google.golang.org/protobuf/proto"
+
+	channelv1 "github.com/xiaofeng/im/server/gen/proto/im/channel/v1"
+	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
+	messagev1 "github.com/xiaofeng/im/server/gen/proto/im/message/v1"
+	"github.com/xiaofeng/im/server/internal/config"
+	"github.com/xiaofeng/im/server/internal/logic"
+	"github.com/xiaofeng/im/server/internal/logic/channel"
+	"github.com/xiaofeng/im/server/internal/logic/channeltype"
+	"github.com/xiaofeng/im/server/internal/logic/seqgen"
+	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
+	"github.com/xiaofeng/im/server/pkg/errs"
+)
+
+const (
+	maxCIDLen         = 140
+	maxClientMsgIDLen = 64
+	maxCommandTextLen = 500
+	fallbackTextMax   = 5000
+)
+
+// ConfigProvider 返回当前生效配置（*config.Store / 角色 configProvider 满足）。
+type ConfigProvider interface {
+	Get() *config.Config
+}
+
+// TypeProvider 按 ConvType 查询频道类型配置（*channeltype.Registry 满足）。
+type TypeProvider interface {
+	ByConvType(ct channelv1.ConvType) (channeltype.Type, bool)
+}
+
+// IDGenerator 生成全局唯一 msg_id（*snowflake.Node 满足）。
+type IDGenerator interface {
+	Next() (int64, error)
+}
+
+// Options 是 New 的参数。Store、IDs、Config、Types 均必填。
+type Options struct {
+	Store  Store
+	IDs    IDGenerator
+	Config ConfigProvider
+	Types  TypeProvider
+	// Clock 注入时钟，仅供测试；默认 time.Now。
+	Clock func() time.Time
+}
+
+// Service 是消息业务逻辑。除可注入的时钟外无状态，并发安全。
+type Service struct {
+	store Store
+	ids   IDGenerator
+	cfg   ConfigProvider
+	types TypeProvider
+	clock func() time.Time
+}
+
+// New 创建 Service。依赖缺失返回错误。
+func New(opts Options) (*Service, error) {
+	if opts.Store == nil {
+		return nil, errors.New("message: Store 不能为 nil")
+	}
+	if opts.IDs == nil {
+		return nil, errors.New("message: IDGenerator 不能为 nil")
+	}
+	if opts.Config == nil {
+		return nil, errors.New("message: ConfigProvider 不能为 nil")
+	}
+	if opts.Types == nil {
+		return nil, errors.New("message: TypeProvider 不能为 nil")
+	}
+	clock := opts.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+	return &Service{
+		store: opts.Store,
+		ids:   opts.IDs,
+		cfg:   opts.Config,
+		types: opts.Types,
+		clock: clock,
+	}, nil
+}
+
+// Handle 是 logic.Server 的 SEND_MSG 处理器：解码请求后调用 Send。
+func (s *Service) Handle(ctx context.Context, req *logic.Request) (proto.Message, error) {
+	if req == nil {
+		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "请求为空")
+	}
+	var pb messagev1.SendMsgReq
+	if err := req.Decode(&pb); err != nil {
+		return nil, errs.Wrap(err, commonv1.Code_CODE_INVALID_PARAM, "请求参数解析失败")
+	}
+	return s.Send(ctx, req.UID, &pb)
+}
+
+// Send 发送一条消息并返回 ACK。错误均为 *errs.Error 或可包装的底层错误。
+func (s *Service) Send(ctx context.Context, senderUID string, req *messagev1.SendMsgReq) (*messagev1.SendMsgResp, error) {
+	if s == nil {
+		return nil, errs.Wrap(errors.New("message: Service 未初始化"), commonv1.Code_CODE_INTERNAL_ERROR, "")
+	}
+	if req == nil {
+		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "请求不能为空")
+	}
+	if err := validateSendParams(senderUID, req); err != nil {
+		return nil, err
+	}
+
+	// 1) 幂等检查优先于内容/会话校验：同一幂等键的重试直接拿回原 ACK。
+	existing, err := s.store.FindMessageByClientID(ctx, req.Cid, senderUID, req.ClientMsgId)
+	if err != nil {
+		return nil, wrapInternal(err)
+	}
+	if existing != nil {
+		return respFromStored(existing), nil
+	}
+
+	// 2) 消息类型与内容校验。
+	if err := s.validateContent(req.Type, req.Content); err != nil {
+		return nil, err
+	}
+
+	// 3) 会话与成员校验。
+	ch, err := s.store.GetChannel(ctx, req.Cid)
+	if err != nil {
+		return nil, wrapInternal(err)
+	}
+	if ch == nil {
+		return nil, errs.ErrConvNotFound
+	}
+	if err := s.checkChannel(ctx, senderUID, ch); err != nil {
+		return nil, err
+	}
+
+	// 4) 生成全局唯一 msg_id。
+	rawID, err := s.ids.Next()
+	if err != nil {
+		return nil, wrapInternal(err)
+	}
+	if rawID <= 0 {
+		return nil, errs.Wrap(fmt.Errorf("message: snowflake 返回非正 msg_id %d", rawID),
+			commonv1.Code_CODE_INTERNAL_ERROR, "")
+	}
+	msgID := uint64(rawID)
+	now := s.clock().UnixMilli()
+
+	// 5) 事务落库。
+	out, err := s.store.SendMessage(ctx, SendInput{
+		CID:         req.Cid,
+		SenderUID:   senderUID,
+		ClientMsgID: req.ClientMsgId,
+		MsgType:     req.Type,
+		Content:     req.Content,
+		MsgID:       msgID,
+		Now:         now,
+	})
+	if err != nil {
+		if errors.Is(err, ErrDuplicateKey) {
+			// 并发重复请求：胜者已提交，重新查出它的消息返回相同 ACK。
+			existing, findErr := s.store.FindMessageByClientID(ctx, req.Cid, senderUID, req.ClientMsgId)
+			if findErr != nil {
+				return nil, wrapInternal(findErr)
+			}
+			if existing != nil {
+				return respFromStored(existing), nil
+			}
+			// 唯一键冲突不是来自幂等键（例如 msg_id 冲突），不能当成成功。
+			return nil, errs.Wrap(err, commonv1.Code_CODE_INTERNAL_ERROR, "")
+		}
+		if errors.Is(err, seqgen.ErrChannelNotFound) {
+			// 校验后会话被解散/删除的竞态。
+			return nil, errs.ErrConvNotFound
+		}
+		return nil, wrapInternal(err)
+	}
+	return &messagev1.SendMsgResp{
+		Cid:         req.Cid,
+		Seq:         out.Seq,
+		MsgId:       msgID,
+		CreatedAt:   out.CreatedAt,
+		ClientMsgId: req.ClientMsgId,
+	}, nil
+}
+
+func respFromStored(m *sqlcgen.Message) *messagev1.SendMsgResp {
+	return &messagev1.SendMsgResp{
+		Cid:         m.Cid,
+		Seq:         m.Seq,
+		MsgId:       m.MsgID,
+		CreatedAt:   m.CreatedAt,
+		ClientMsgId: m.ClientMsgID,
+	}
+}
+
+func validateSendParams(senderUID string, req *messagev1.SendMsgReq) error {
+	if senderUID == "" {
+		return errs.New(commonv1.Code_CODE_INVALID_PARAM, "uid 不能为空")
+	}
+	if req.Cid == "" {
+		return errs.New(commonv1.Code_CODE_INVALID_PARAM, "cid 不能为空")
+	}
+	if utf8.RuneCountInString(req.Cid) > maxCIDLen {
+		return errs.New(commonv1.Code_CODE_INVALID_PARAM, "cid 过长")
+	}
+	if hasControl(req.Cid) {
+		return errs.New(commonv1.Code_CODE_INVALID_PARAM, "cid 含非法字符")
+	}
+	if req.ClientMsgId == "" {
+		return errs.New(commonv1.Code_CODE_INVALID_PARAM, "client_msg_id 不能为空")
+	}
+	if utf8.RuneCountInString(req.ClientMsgId) > maxClientMsgIDLen {
+		return errs.New(commonv1.Code_CODE_INVALID_PARAM, "client_msg_id 过长")
+	}
+	if hasControl(req.ClientMsgId) {
+		return errs.New(commonv1.Code_CODE_INVALID_PARAM, "client_msg_id 含非法字符")
+	}
+	return nil
+}
+
+func hasControl(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// checkChannel 执行 ChannelCheck：会话状态正常、频道类型允许用户发送、发送者是成员。
+func (s *Service) checkChannel(ctx context.Context, senderUID string, ch *sqlcgen.Channel) error {
+	if ch.Status != 1 {
+		if ch.Type == int8(channelv1.ConvType_CONV_TYPE_GROUP) {
+			return errs.ErrGroupDismissed
+		}
+		return errs.ErrConvNotFound
+	}
+	convType := channelv1.ConvType(ch.Type)
+	typ, ok := s.types.ByConvType(convType)
+	if !ok || !typ.Enabled {
+		return errs.New(commonv1.Code_CODE_MSG_FORBIDDEN, "该会话类型不允许发送消息")
+	}
+	if !typ.AllowUserSend {
+		return errs.New(commonv1.Code_CODE_MSG_FORBIDDEN, "该会话类型不允许用户发送消息")
+	}
+
+	switch convType {
+	case channelv1.ConvType_CONV_TYPE_SINGLE:
+		// 单聊成员就是 cid 中的两个 uid。
+		if _, err := channel.SinglePeer(ch.Cid, senderUID); err != nil {
+			return errs.ErrNotMember
+		}
+	case channelv1.ConvType_CONV_TYPE_GROUP:
+		member, err := s.store.GetChannelMember(ctx, ch.Cid, senderUID)
+		if err != nil {
+			return wrapInternal(err)
+		}
+		if member == nil {
+			return errs.ErrNotMember
+		}
+	case channelv1.ConvType_CONV_TYPE_SYSTEM:
+		if ch.Cid != "n:"+senderUID {
+			return errs.ErrNotMember
+		}
+	default:
+		return errs.ErrNotMember
+	}
+	return nil
+}
+
+// validateContent 校验消息类型合法、Content 能按对应 protobuf 解码且长度符合限制。
+//
+// P5-1 会在此之上补充各内容类型的字段级校验；这里先保证类型/编码/长度正确，
+// 防止垃圾数据进入事务与事件流。
+func (s *Service) validateContent(msgType messagev1.MsgType, content []byte) error {
+	if len(content) == 0 {
+		return errs.New(commonv1.Code_CODE_MSG_INVALID, "消息内容不能为空")
+	}
+	switch msgType {
+	case messagev1.MsgType_MSG_TEXT:
+		var c messagev1.TextContent
+		if err := proto.Unmarshal(content, &c); err != nil {
+			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		}
+		n := utf8.RuneCountInString(c.Text)
+		if n == 0 {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "文本内容不能为空")
+		}
+		max := s.textMaxLen()
+		if n > max {
+			return errs.Newf(commonv1.Code_CODE_MSG_INVALID, "文本消息长度不能超过 %d 字符", max)
+		}
+	case messagev1.MsgType_MSG_IMAGE:
+		var c messagev1.ImageContent
+		if err := proto.Unmarshal(content, &c); err != nil {
+			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		}
+	case messagev1.MsgType_MSG_VOICE:
+		var c messagev1.VoiceContent
+		if err := proto.Unmarshal(content, &c); err != nil {
+			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		}
+	case messagev1.MsgType_MSG_VIDEO:
+		var c messagev1.VideoContent
+		if err := proto.Unmarshal(content, &c); err != nil {
+			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		}
+	case messagev1.MsgType_MSG_FILE:
+		var c messagev1.FileContent
+		if err := proto.Unmarshal(content, &c); err != nil {
+			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		}
+	case messagev1.MsgType_MSG_COMMAND:
+		var c messagev1.CommandContent
+		if err := proto.Unmarshal(content, &c); err != nil {
+			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		}
+		if utf8.RuneCountInString(c.Text) > maxCommandTextLen {
+			return errs.Newf(commonv1.Code_CODE_MSG_INVALID, "命令消息文本不能超过 %d 字符", maxCommandTextLen)
+		}
+	case messagev1.MsgType_MSG_CUSTOM:
+		var c messagev1.CustomContent
+		if err := proto.Unmarshal(content, &c); err != nil {
+			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		}
+	case messagev1.MsgType_MSG_SYSTEM:
+		return errs.New(commonv1.Code_CODE_MSG_INVALID, "系统通知只能由服务端发送")
+	default:
+		return errs.New(commonv1.Code_CODE_MSG_INVALID, "不支持的消息类型")
+	}
+	return nil
+}
+
+func (s *Service) textMaxLen() int {
+	if s.cfg != nil {
+		if cfg := s.cfg.Get(); cfg != nil && cfg.Gateway.Client.TextMaxLen > 0 {
+			return int(cfg.Gateway.Client.TextMaxLen)
+		}
+	}
+	return fallbackTextMax
+}
+
+// wrapInternal 把底层错误转为 10001，保留 context 错误以便上层映射 10004，
+// 已有的 *errs.Error 原样保留。
+func wrapInternal(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ee *errs.Error
+	if errors.As(err, &ee) {
+		return err
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return errs.Wrap(err, commonv1.Code_CODE_INTERNAL_ERROR, "")
+}

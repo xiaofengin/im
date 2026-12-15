@@ -64,6 +64,14 @@ UPDATE user_conversations
 SET read_seq = ?, read_msg_index = ?, updated_at = ?
 WHERE uid = ? AND cid = ? AND read_seq < ?;
 
+-- name: AdvanceConversationRead :exec
+-- 发送消息后推进发送者自己的已读位置；只前进不回退（GREATEST）。
+UPDATE user_conversations
+SET read_seq      = GREATEST(read_seq, sqlc.arg(seq)),
+    read_msg_index = GREATEST(read_msg_index, sqlc.arg(msg_index)),
+    updated_at     = sqlc.arg(updated_at)
+WHERE uid = sqlc.arg(uid) AND cid = sqlc.arg(cid);
+
 -- name: ClearConversationHistory :exec
 -- 清空后未读数必须归零，否则列表上会一直显示红点。
 UPDATE user_conversations
