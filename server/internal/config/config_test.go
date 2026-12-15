@@ -292,3 +292,36 @@ func TestGatewayLimitsConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+// 上行转发配置的默认值与校验。
+func TestUplinkConfigValidation(t *testing.T) {
+	base := func() *Config {
+		cfg := Default()
+		cfg.MySQL.DSN = "u:p@tcp(127.0.0.1:3306)/im"
+		cfg.JWT.PrivateKey = "a.pem"
+		cfg.JWT.PublicKey = "b.pem"
+		return cfg
+	}
+	u := base().Gateway.Uplink
+	if u.QueueSize != 1024 || u.DrainTimeout.Std() != 5*time.Second {
+		t.Errorf("默认 uplink = %d/%v, want 1024/5s", u.QueueSize, u.DrainTimeout.Std())
+	}
+	for _, tc := range []struct {
+		name    string
+		mutate  func(*UplinkConfig)
+		wantErr bool
+	}{
+		{"合法", func(*UplinkConfig) {}, false},
+		{"队列为零", func(u *UplinkConfig) { u.QueueSize = 0 }, true},
+		{"排空超时为零", func(u *UplinkConfig) { u.DrainTimeout = 0 }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base()
+			tc.mutate(&cfg.Gateway.Uplink)
+			err := cfg.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() err = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}

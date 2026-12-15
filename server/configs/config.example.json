@@ -102,6 +102,10 @@
       "send_queue_size": 256,
       "write_timeout": "10s"
     },
+    "uplink": {
+      "queue_size": 1024,
+      "drain_timeout": "5s"
+    },
     "client": {
       "recall_window_sec": 120,
       "edit_window_sec": 900,

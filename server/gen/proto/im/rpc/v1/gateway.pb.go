@@ -531,7 +531,7 @@ const file_im_internal_v1_gateway_proto_rawDesc = "" +
 	"\aGateway\x12H\n" +
 	"\x06Uplink\x12\x1b.im.internal.v1.UplinkFrame\x1a\x1d.im.internal.v1.DownlinkFrame(\x010\x01\x129\n" +
 	"\x04Push\x12\x17.im.internal.v1.PushReq\x1a\x18.im.internal.v1.PushResp\x129\n" +
-	"\x04Kick\x12\x17.im.internal.v1.KickReq\x1a\x18.im.internal.v1.KickRespBCZAgithub.com/xiaofeng/im/server/gen/proto/im/internal/v1;internalv1b\x06proto3"
+	"\x04Kick\x12\x17.im.internal.v1.KickReq\x1a\x18.im.internal.v1.KickRespB>Z<github.com/xiaofeng/im/server/gen/proto/im/rpc/v1;internalv1b\x06proto3"
 
 var (
 	file_im_internal_v1_gateway_proto_rawDescOnce sync.Once

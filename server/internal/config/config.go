@@ -214,8 +214,20 @@ type GatewayConfig struct {
 	Admit AdmitConfig `json:"admit"`
 	// Limits 是单连接防护配置（限流、帧大小、写队列）。
 	Limits GatewayLimitsConfig `json:"limits"`
+	// Uplink 是网关 → Logic 上行转发的配置。
+	Uplink UplinkConfig `json:"uplink"`
 	// Client 是 AUTH 响应里下发给客户端的配置。
 	Client GatewayClientConfig `json:"client"`
+}
+
+// UplinkConfig 是网关到 Logic 的 gRPC 上行转发配置（P2-8）。
+type UplinkConfig struct {
+	// QueueSize 是每个 Logic 实例上行发送队列深度。队列满时拒绝新帧
+	// 并给客户端回 10006（不阻塞读循环）。默认 1024。
+	QueueSize int `json:"queue_size"`
+	// DrainTimeout 是 Logic 实例从实例列表摘除时，等待该实例在途请求
+	// 完成的最长时间；超时仍未返回的请求回 10006，然后关闭流。默认 5s。
+	DrainTimeout Duration `json:"drain_timeout"`
 }
 
 // GatewayLimitsConfig 是单连接防护配置（见 protocol.md §10 与 P2-7）。
@@ -349,6 +361,10 @@ func Default() *Config {
 				MaxFrameBytes:    64 << 10,
 				SendQueueSize:    256,
 				WriteTimeout:     Duration(10 * time.Second),
+			},
+			Uplink: UplinkConfig{
+				QueueSize:    1024,
+				DrainTimeout: Duration(5 * time.Second),
 			},
 			Client: GatewayClientConfig{
 				RecallWindowSec:        120,
@@ -543,6 +559,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.Limits.WriteTimeout <= 0 {
 		errs = append(errs, "gateway.limits.write_timeout 必须大于 0")
+	}
+	if c.Gateway.Uplink.QueueSize <= 0 {
+		errs = append(errs, "gateway.uplink.queue_size 必须大于 0")
+	}
+	if c.Gateway.Uplink.DrainTimeout <= 0 {
+		errs = append(errs, "gateway.uplink.drain_timeout 必须大于 0")
 	}
 	if c.Gateway.Client.TextMaxLen == 0 {
 		errs = append(errs, "gateway.client.text_max_len 不能为 0")

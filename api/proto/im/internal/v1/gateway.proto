@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package im.internal.v1;
 
-option go_package = "github.com/xiaofeng/im/server/gen/proto/im/internal/v1;internalv1";
+option go_package = "github.com/xiaofeng/im/server/gen/proto/im/rpc/v1;internalv1";
 
 import "im/event/v1/event.proto";
 
