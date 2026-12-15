@@ -66,6 +66,8 @@ type Config struct {
 	MultiDevice MultiDeviceConfig `json:"multi_device"`
 	// Gateway 是网关（长连接）配置。
 	Gateway GatewayConfig `json:"gateway"`
+	// Logic 是 Logic 业务服务配置。
+	Logic LogicConfig `json:"logic"`
 	// Observability 是指标与链路追踪配置（见 pkg/metrics、pkg/tracing）。
 	Observability ObservabilityConfig `json:"observability"`
 }
@@ -251,6 +253,23 @@ type DrainConfig struct {
 	WaitTimeout Duration `json:"wait_timeout"`
 }
 
+// LogicConfig 是 Logic 业务服务配置（P3-1）。
+type LogicConfig struct {
+	// ID 是本 Logic 实例 ID（写入 etcd 注册键）。为空时启动时使用
+	// "hostname-pid"；K8s 建议显式配置为 Pod 名。
+	ID string `json:"id"`
+	// Listen 是内部 gRPC 监听地址（接收网关上行 Uplink 流），默认 ":9100"。
+	Listen string `json:"listen"`
+	// Advertise 是注册到 etcd 的 gRPC 地址（网关据此建立上行流）。
+	// 为空时使用实际监听地址；K8s 建议填 Pod IP 或 Service 地址。
+	Advertise string `json:"advertise"`
+	// RequestTimeout 是单条上行请求的处理超时（传给 handler ctx）。默认 10s。
+	RequestTimeout Duration `json:"request_timeout"`
+	// QueueSize 是同一 uid 的待处理请求队列长度上限；满时立即返回 10006。
+	// 默认 256。
+	QueueSize int `json:"queue_size"`
+}
+
 // GatewayListenConfig 是网关监听地址配置（P2-13 网关装配）。
 type GatewayListenConfig struct {
 	// WS 是 WebSocket HTTP 监听地址，默认 ":8080"。
@@ -425,6 +444,11 @@ func Default() *Config {
 				TextMaxLen:             5000,
 				GroupFullPushThreshold: 1000,
 			},
+		},
+		Logic: LogicConfig{
+			Listen:         ":9100",
+			RequestTimeout: Duration(10 * time.Second),
+			QueueSize:      256,
 		},
 		Observability: ObservabilityConfig{
 			Metrics: MetricsConfig{
@@ -642,6 +666,15 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.Client.TextMaxLen == 0 {
 		errs = append(errs, "gateway.client.text_max_len 不能为 0")
+	}
+	if c.Logic.Listen == "" {
+		errs = append(errs, "logic.listen 不能为空")
+	}
+	if c.Logic.RequestTimeout <= 0 {
+		errs = append(errs, "logic.request_timeout 必须大于 0")
+	}
+	if c.Logic.QueueSize <= 0 {
+		errs = append(errs, "logic.queue_size 必须大于 0")
 	}
 
 	switch c.MultiDevice.Mode {

@@ -125,5 +125,12 @@
       "text_max_len": 5000,
       "group_full_push_threshold": 1000
     }
+  },
+  "logic": {
+    "id": "",
+    "listen": ":9100",
+    "advertise": "",
+    "request_timeout": "10s",
+    "queue_size": 256
   }
 }

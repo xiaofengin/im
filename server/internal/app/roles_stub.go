@@ -58,11 +58,6 @@ func (r *stubRole) Stop(ctx context.Context) error {
 	return nil
 }
 
-// NewLogicRole 构造 Logic 角色（业务核心），P3 实现。
-func NewLogicRole(deps Deps) (Role, error) {
-	return newStubRole("logic", deps, "P3"), nil
-}
-
 // NewPushRole 构造离线推送角色，P9 实现。
 func NewPushRole(deps Deps) (Role, error) {
 	return newStubRole("push", deps, "P9"), nil

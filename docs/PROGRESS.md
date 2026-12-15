@@ -60,3 +60,9 @@
 - [x] 单网关连接规模与 goroutine 泄漏初步验证：e2e `TestGatewayGoroutineLeak`（40 连接建连/断开/优雅下线后 goroutine 回落到基线 ±25）通过；`IM_E2E_CONNS=2000 go test -run TestGatewayScaleConnections ./test/e2e/` 通过（完整 5 万连接压测留给 P13-1/P13-11 压测工具）
 - [x] 路由竞态测试：`TestManagerRapidReconnect1000RouteLatest` 快速重连 1000 次，Redis 路由始终指向最新连接，旧连接 OnClose 比对删除不误删新路由
 - [x] 优雅下线：`TestGatewayGracefulShutdownNo1006`（真实 WS 端到端）与 `TestGracefulDrainRealWebSocketNo1006` 中所有连接收到 4011 + `{"spread":60}`，无连接收到 1006
+
+## P3 Logic 消息主链路
+
+| 编号 | 任务 | 状态 | 提交 | 备注 |
+|---|---|---|---|---|
+| P3-1 | gRPC 服务骨架，接收网关上行帧，按 cmd 分发到处理器 | 完成 | | `internal/logic`：Server 实现 `internal.Gateway.Uplink` 双向流（独立读/写循环，gRPC 单写者），`Register(cmd, Handler)` 命令注册表；handler 收到 `Request{uid,device_id,conn_id,cmd,req_id,body,trace_id}` 与带 `logic.request_timeout` 超时的 ctx，返回 protobuf 响应（nil=空 body）。按 uid 串行的 keyedExecutor（不同 uid 并行、同一 uid 跨多条网关流也保持顺序，队列上限 `logic.queue_size` 满回 10006，队列空回收 worker 不泄漏）；错误经 `errs.From` 归一化（业务码原样、普通错误 10001 脱敏、超时 10004），panic recover 成 10001 且不影响同流后续请求；未注册命令 10005，缺 uid/conn_id 10002。etcd 注册 `ServiceLogic`、租约丢失 Fatal。config 新增 `logic.{id,listen,advertise,request_timeout,queue_size}`；`app.NewLogicRole` 装配监听与 etcd。测试含真实 gRPC 客户端：分发/错误/panic/序列化失败、单流与跨流 uid 顺序、不同 uid 并行、队列满、启停/注册/租约丢失；e2e 网关↔真实 Logic 冒烟。覆盖率 90.3%，race×3 通过 |

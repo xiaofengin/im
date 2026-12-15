@@ -435,3 +435,37 @@ func TestGatewayListenValidation(t *testing.T) {
 		})
 	}
 }
+
+// Logic 配置的默认值与校验。
+func TestLogicConfigValidation(t *testing.T) {
+	base := func() *Config {
+		cfg := Default()
+		cfg.MySQL.DSN = "u:p@tcp(127.0.0.1:3306)/im"
+		cfg.JWT.PrivateKey = "a.pem"
+		cfg.JWT.PublicKey = "b.pem"
+		return cfg
+	}
+	l := base().Logic
+	if l.Listen != ":9100" || l.RequestTimeout.Std() != 10*time.Second || l.QueueSize != 256 {
+		t.Errorf("默认 logic = %+v, want :9100/10s/256", l)
+	}
+	for _, tc := range []struct {
+		name    string
+		mutate  func(*LogicConfig)
+		wantErr bool
+	}{
+		{"合法", func(*LogicConfig) {}, false},
+		{"监听为空", func(l *LogicConfig) { l.Listen = "" }, true},
+		{"超时为零", func(l *LogicConfig) { l.RequestTimeout = 0 }, true},
+		{"队列为零", func(l *LogicConfig) { l.QueueSize = 0 }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base()
+			tc.mutate(&cfg.Logic)
+			err := cfg.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() err = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}
