@@ -100,7 +100,7 @@ func (q *Queries) CountChannelMembers(ctx context.Context, cid string) (int64, e
 	return member_count, err
 }
 
-const createChannel = `-- name: CreateChannel :exec
+const createChannel = `-- name: CreateChannel :execrows
 
 INSERT INTO channels (
   cid, type, name, avatar, notice, extra, owner_uid, member_count, max_members,
@@ -130,8 +130,9 @@ type CreateChannelParams struct {
 // seq 用 MySQL 的 LAST_INSERT_ID(expr) 在 UPDATE 的同时把值写进会话变量，
 // 随后 SELECT LAST_INSERT_ID() 读取。同一个事务内、同一条连接上，
 // 这个值不会被其他连接影响，因此 seq 严格连续、不跳号（见 database.md §1.2）。
-func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) error {
-	_, err := q.db.ExecContext(ctx, createChannel,
+// 返回影响行数：1=新建，0=已存在（ON DUPLICATE KEY UPDATE cid = cid 无变化）。
+func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, createChannel,
 		arg.Cid,
 		arg.Type,
 		arg.Name,
@@ -146,7 +147,10 @@ func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) er
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const createGroupChannel = `-- name: CreateGroupChannel :execresult

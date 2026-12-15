@@ -4,7 +4,8 @@
 -- 随后 SELECT LAST_INSERT_ID() 读取。同一个事务内、同一条连接上，
 -- 这个值不会被其他连接影响，因此 seq 严格连续、不跳号（见 database.md §1.2）。
 
--- name: CreateChannel :exec
+-- name: CreateChannel :execrows
+-- 返回影响行数：1=新建，0=已存在（ON DUPLICATE KEY UPDATE cid = cid 无变化）。
 INSERT INTO channels (
   cid, type, name, avatar, notice, extra, owner_uid, member_count, max_members,
   mute_all, invite_mode, status, created_at, updated_at
