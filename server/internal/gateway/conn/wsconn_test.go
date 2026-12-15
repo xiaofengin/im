@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	framev1 "github.com/xiaofeng/im/server/gen/proto/im/frame/v1"
 	"github.com/xiaofeng/im/server/internal/gateway/conn"
 	"github.com/xiaofeng/im/server/internal/gateway/framecode"
+	"github.com/xiaofeng/im/server/pkg/metrics"
 )
 
 // testServer 起一台本地 WebSocket 服务器，返回 dialed 连接的 client 端。
@@ -670,5 +672,162 @@ func TestCustomMaxFrameBytes(t *testing.T) {
 	}
 	if int(ce.Code) != 4007 || ce.Reason != "帧过大" {
 		t.Errorf("关闭 = %d %q, want 4007 帧过大", ce.Code, ce.Reason)
+	}
+}
+
+// histogramSampleCount 从私有 Registry 读取指定直方图的累计样本数。
+func histogramSampleCount(t *testing.T, name string) uint64 {
+	t.Helper()
+	fams, err := metrics.Registry().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fams {
+		if f.GetName() != name {
+			continue
+		}
+		for _, m := range f.GetMetric() {
+			if h := m.GetHistogram(); h != nil {
+				return h.GetSampleCount()
+			}
+		}
+	}
+	return 0
+}
+
+// 在线连接数随连接创建/关闭增减；关闭码计数按 WSConn.Close 的 code 累加。
+func TestMetricsConnLifecycle(t *testing.T) {
+	metrics.Init()
+	active0 := testutil.ToFloat64(metrics.ConnsActive)
+	close0 := testutil.ToFloat64(metrics.ConnCloseTotal.WithLabelValues("4002"))
+
+	ready := make(chan *conn.WSConn, 1)
+	ts := newTestServer(t, func(_ context.Context, _ conn.Conn, f *framev1.Frame) error {
+		return nil
+	}, nil)
+	ts.onConn = func(c conn.Conn) { ready <- c.(*conn.WSConn) }
+
+	ws := dial(t, "ws"+ts.srv.URL[len("http"):]+"/ws")
+	c := <-ready
+
+	if got := testutil.ToFloat64(metrics.ConnsActive); got != active0+1 {
+		t.Errorf("连接建立后 ConnsActive = %v, want %v", got, active0+1)
+	}
+
+	c.Close(4002, "被踢下线")
+	// 客户端读关闭帧以完成关闭握手，避免后台 ws.Close 等待。
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	for {
+		if _, _, err := ws.Read(ctx); err != nil {
+			break
+		}
+	}
+	cancel()
+	select {
+	case <-c.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("Done 未关闭")
+	}
+
+	if got := testutil.ToFloat64(metrics.ConnsActive); got != active0 {
+		t.Errorf("连接关闭后 ConnsActive = %v, want %v", got, active0)
+	}
+	if got := testutil.ToFloat64(metrics.ConnCloseTotal.WithLabelValues("4002")); got != close0+1 {
+		t.Errorf("关闭码 4002 计数 = %v, want %v", got, close0+1)
+	}
+}
+
+// 帧收发量按方向/命令计数；入队时采样写队列长度。
+func TestMetricsFramesAndQueue(t *testing.T) {
+	metrics.Init()
+	cfg := conn.DefaultWSConfig()
+	cfg.SendQueueSize = 4
+
+	readCh := make(chan *framev1.Frame, 1)
+	ready := make(chan conn.Conn, 1)
+	ts := newTestServerWithConfig(t, cfg, func(_ context.Context, _ conn.Conn, f *framev1.Frame) error {
+		readCh <- f
+		return nil
+	}, nil)
+	ts.onConn = func(c conn.Conn) { ready <- c }
+
+	ws := dial(t, "ws"+ts.srv.URL[len("http"):]+"/ws")
+	c := <-ready
+
+	in0 := testutil.ToFloat64(metrics.FramesTotal.WithLabelValues("in", "101"))
+	out0 := testutil.ToFloat64(metrics.FramesTotal.WithLabelValues("out", "400"))
+	q0 := histogramSampleCount(t, "im_send_queue_length")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	payload, err := framecode.Marshal(&framev1.Frame{Cmd: 101, ReqId: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Write(ctx, websocket.MessageBinary, payload); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-readCh:
+	case <-ctx.Done():
+		t.Fatal("handler 未收到上行帧")
+	}
+	if got := testutil.ToFloat64(metrics.FramesTotal.WithLabelValues("in", "101")); got != in0+1 {
+		t.Errorf("FramesTotal{in,101} = %v, want %v", got, in0+1)
+	}
+
+	if err := c.Send(ctx, &framev1.Frame{Cmd: 400, Body: []byte("hi")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ws.Read(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := testutil.ToFloat64(metrics.FramesTotal.WithLabelValues("out", "400")); got != out0+1 {
+		t.Errorf("FramesTotal{out,400} = %v, want %v", got, out0+1)
+	}
+	if got := histogramSampleCount(t, "im_send_queue_length"); got <= q0 {
+		t.Errorf("写队列长度未采样: count %d -> %d", q0, got)
+	}
+}
+
+// 写队列满触发慢消费者断开：慢消费者计数 +1（每连接一次），关闭码 4007 计数。
+func TestMetricsSlowConsumer(t *testing.T) {
+	metrics.Init()
+	slow0 := testutil.ToFloat64(metrics.SlowConsumerTotal)
+	close0 := testutil.ToFloat64(metrics.ConnCloseTotal.WithLabelValues("4007"))
+
+	cfg := conn.DefaultWSConfig()
+	cfg.SendQueueSize = 2
+	ready := make(chan *conn.WSConn, 1)
+	ts := newTestServerWithConfig(t, cfg, func(_ context.Context, _ conn.Conn, f *framev1.Frame) error {
+		return nil
+	}, nil)
+	ts.onConn = func(c conn.Conn) { ready <- c.(*conn.WSConn) }
+
+	_ = dial(t, "ws"+ts.srv.URL[len("http"):]+"/ws")
+	c := <-ready
+
+	body := make([]byte, 4096)
+	var fullErr error
+	for i := 0; i < 300; i++ {
+		err := c.Send(context.Background(), &framev1.Frame{Cmd: 400, Body: body})
+		if err != nil {
+			fullErr = err
+			break
+		}
+	}
+	if !errors.Is(fullErr, conn.ErrQueueFull) {
+		t.Fatalf("写队列满后 err = %v, want ErrQueueFull", fullErr)
+	}
+	select {
+	case <-c.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("慢消费者连接未关闭")
+	}
+	if got := testutil.ToFloat64(metrics.SlowConsumerTotal); got != slow0+1 {
+		t.Errorf("SlowConsumerTotal = %v, want %v", got, slow0+1)
+	}
+	if got := testutil.ToFloat64(metrics.ConnCloseTotal.WithLabelValues("4007")); got != close0+1 {
+		t.Errorf("关闭码 4007 计数 = %v, want %v", got, close0+1)
 	}
 }

@@ -38,6 +38,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/xiaofeng/im/server/internal/config"
+	"github.com/xiaofeng/im/server/pkg/metrics"
 	"github.com/xiaofeng/im/server/pkg/ratelimit"
 )
 
@@ -129,12 +130,15 @@ func New(provider ConfigProvider, opts ...Option) (*Limiter, error) {
 }
 
 // Admit 取一个握手令牌并返回判定。不阻塞。
+// 每次调用都计入握手次数；拒绝时计入准入拒绝数。
 func (l *Limiter) Admit() Decision {
+	metrics.HandshakeInc()
 	a := l.cfg.Get().Gateway.Admit
 	l.applyRate(a.HandshakeRate)
 	if l.bucket.Allow() {
 		return Decision{Allowed: true}
 	}
+	metrics.AdmitRejectedInc()
 	retry := l.pickRetryAfter(a)
 	return Decision{RetryAfter: retry, Reason: retryReason(retry)}
 }
@@ -147,6 +151,7 @@ func (l *Limiter) Check(ws *websocket.Conn) bool {
 		return true
 	}
 	if ws != nil {
+		metrics.CloseCodeInc(CloseOverloaded)
 		_ = ws.Close(websocket.StatusCode(CloseOverloaded), d.Reason)
 	}
 	return false

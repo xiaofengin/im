@@ -37,6 +37,20 @@ var (
 	KafkaLag *prometheus.GaugeVec
 	// SendMsgTotal 消息发送结果。label: result=ok|error。
 	SendMsgTotal *prometheus.CounterVec
+
+	// ---- 网关连接与准入指标（P2-12）----
+
+	// HandshakeTotal 新握手次数（准入前）。握手速率用
+	// rate(im_handshake_total[1m]) 计算。
+	HandshakeTotal prometheus.Counter
+	// AdmitRejectedTotal 握手准入拒绝次数（关闭码 4010）。
+	AdmitRejectedTotal prometheus.Counter
+	// ConnCloseTotal 按 WebSocket 关闭码统计的连接关闭次数。label: code。
+	ConnCloseTotal *prometheus.CounterVec
+	// SendQueueLength 帧入队时单连接写队列长度分布（当前积压帧数）。
+	SendQueueLength prometheus.Histogram
+	// SlowConsumerTotal 因写队列满被判为慢消费者并断开的连接数。
+	SlowConsumerTotal prometheus.Counter
 )
 
 // Init 注册全部指标。重复调用是安全的（幂等）。
@@ -80,7 +94,30 @@ func Init() {
 		Help: "消息发送结果计数",
 	}, []string{"result"})
 
-	reg.MustRegister(FramesTotal, FrameLatency, ConnsActive, AuthTotal, KafkaLag, SendMsgTotal)
+	HandshakeTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: "im", Name: "handshake_total",
+		Help: "新握手次数（准入前）；握手速率用 rate(im_handshake_total[1m]) 计算",
+	})
+	AdmitRejectedTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: "im", Name: "admit_rejected_total",
+		Help: "握手准入拒绝次数（关闭码 4010）",
+	})
+	ConnCloseTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "im", Name: "conn_close_total",
+		Help: "按 WebSocket 关闭码统计的连接关闭次数",
+	}, []string{"code"})
+	SendQueueLength = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Namespace: "im", Name: "send_queue_length",
+		Help:    "帧入队时单连接写队列长度分布",
+		Buckets: []float64{1, 2, 4, 8, 16, 32, 64, 128, 256, 512},
+	})
+	SlowConsumerTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: "im", Name: "slow_consumer_total",
+		Help: "因写队列满被判为慢消费者并断开的连接数",
+	})
+
+	reg.MustRegister(FramesTotal, FrameLatency, ConnsActive, AuthTotal, KafkaLag, SendMsgTotal,
+		HandshakeTotal, AdmitRejectedTotal, ConnCloseTotal, SendQueueLength, SlowConsumerTotal)
 }
 
 // Registry 返回私有注册表。
@@ -126,5 +163,40 @@ func IncFrames(direction string, cmd uint32) {
 func AuthTotalInc(result string) {
 	if AuthTotal != nil {
 		AuthTotal.WithLabelValues(result).Inc()
+	}
+}
+
+// HandshakeInc 统计一次新握手尝试（准入判定前）。
+func HandshakeInc() {
+	if HandshakeTotal != nil {
+		HandshakeTotal.Inc()
+	}
+}
+
+// AdmitRejectedInc 统计一次握手准入拒绝。
+func AdmitRejectedInc() {
+	if AdmitRejectedTotal != nil {
+		AdmitRejectedTotal.Inc()
+	}
+}
+
+// CloseCodeInc 统计一次连接关闭（按 WebSocket 关闭码 code）。
+func CloseCodeInc(code int) {
+	if ConnCloseTotal != nil {
+		ConnCloseTotal.WithLabelValues(strconv.Itoa(code)).Inc()
+	}
+}
+
+// ObserveSendQueueLength 记录一次帧入队时的写队列长度（积压帧数）。
+func ObserveSendQueueLength(n int) {
+	if SendQueueLength != nil {
+		SendQueueLength.Observe(float64(n))
+	}
+}
+
+// SlowConsumerInc 统计一条连接因慢消费者被断开（每条连接只计一次）。
+func SlowConsumerInc() {
+	if SlowConsumerTotal != nil {
+		SlowConsumerTotal.Inc()
 	}
 }

@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/xiaofeng/im/server/internal/config"
 	"github.com/xiaofeng/im/server/internal/gateway/admit"
+	"github.com/xiaofeng/im/server/pkg/metrics"
 )
 
 // fakeProvider 提供可热切换的配置。
@@ -347,5 +349,66 @@ func TestCheckAllowsWebSocket(t *testing.T) {
 	var ce websocket.CloseError
 	if !errors.As(err, &ce) || ce.Code != websocket.StatusNormalClosure {
 		t.Fatalf("应收到正常关闭, got %v", err)
+	}
+}
+
+// 准入指标：握手次数、拒绝次数与 4010 关闭码计数。
+func TestMetricsHandshakeAndClose(t *testing.T) {
+	metrics.Init()
+	h0 := testutil.ToFloat64(metrics.HandshakeTotal)
+	r0 := testutil.ToFloat64(metrics.AdmitRejectedTotal)
+	c0 := testutil.ToFloat64(metrics.ConnCloseTotal.WithLabelValues("4010"))
+
+	provider := newProvider(config.AdmitConfig{
+		HandshakeRate: 0.01, HandshakeBurst: 1,
+		RetryAfterMinSec: 1, RetryAfterMaxSec: 1,
+	})
+	l, err := admit.New(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !l.Admit().Allowed {
+		t.Fatal("首次应放行")
+	}
+	if l.Admit().Allowed {
+		t.Fatal("令牌耗尽后应拒绝")
+	}
+	if got := testutil.ToFloat64(metrics.HandshakeTotal); got != h0+2 {
+		t.Errorf("HandshakeTotal = %v, want %v", got, h0+2)
+	}
+	if got := testutil.ToFloat64(metrics.AdmitRejectedTotal); got != r0+1 {
+		t.Errorf("AdmitRejectedTotal = %v, want %v", got, r0+1)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		l.Check(ws)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):]+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	if _, _, err := ws.Read(ctx); err == nil {
+		t.Fatal("应被 4010 关闭")
+	}
+
+	if got := testutil.ToFloat64(metrics.HandshakeTotal); got != h0+3 {
+		t.Errorf("Check 也应计入握手: HandshakeTotal = %v, want %v", got, h0+3)
+	}
+	if got := testutil.ToFloat64(metrics.AdmitRejectedTotal); got != r0+2 {
+		t.Errorf("AdmitRejectedTotal = %v, want %v", got, r0+2)
+	}
+	if got := testutil.ToFloat64(metrics.ConnCloseTotal.WithLabelValues("4010")); got != c0+1 {
+		t.Errorf("关闭码 4010 计数 = %v, want %v", got, c0+1)
 	}
 }

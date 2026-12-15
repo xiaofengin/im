@@ -47,8 +47,8 @@ type WSConn struct {
 
 	lastActive atomic.Int64 // UnixNano
 
-	// 写队列深度，指标用。
-	queueDepth int64
+	// slowOnce 保证同一连接只在首次写队列满时上报慢消费者指标。
+	slowOnce sync.Once
 }
 
 // WSConfig 配置 WSConn。
@@ -136,6 +136,9 @@ func NewWSConn(ws *websocket.Conn, id int64, addr string, cfg WSConfig,
 	// 控制消息（ping/pong/close）也走读循环。
 	ws.SetReadLimit(cfg.MaxFrameBytes)
 
+	// 在启动读写循环前计入在线连接数，保证 finishClose 的 ConnDec 不会先于 ConnInc。
+	metrics.ConnInc()
+
 	go c.writeLoop(cfg.WriteTimeout)
 	go c.readLoop(cfg)
 	return c, nil
@@ -190,12 +193,15 @@ func (c *WSConn) Send(ctx context.Context, f *framev1.Frame) error {
 	select {
 	case c.sendCh <- f:
 		metrics.IncFrames("out", f.Cmd)
+		metrics.ObserveSendQueueLength(len(c.sendCh))
 		return nil
 	case <-c.done:
 		return ErrClosed
 	default:
 		// 队列满：不阻塞调用方，直接判定慢消费者。
 		// 触发关闭走异步，避免在调用方 goroutine 里做网络操作。
+		c.slowOnce.Do(metrics.SlowConsumerInc)
+		metrics.ObserveSendQueueLength(len(c.sendCh))
 		go c.Close(4007, "慢消费者")
 		return ErrQueueFull
 	}
@@ -207,6 +213,7 @@ func (c *WSConn) Close(code int, reason string) {
 	c.doneOnce.Do(func() {
 		c.closeCode.Store(int64(code))
 		c.closeReason.Store(reason)
+		metrics.CloseCodeInc(code)
 		close(c.done)
 	})
 }
@@ -364,13 +371,11 @@ func (c *WSConn) writeOne(f *framev1.Frame, timeout time.Duration) bool {
 // finishClose 只做一次：发 finished 信号、上报指标、回调 onClose。
 // 必须在 ws.Close 之前调用，否则 onClose 里读到的连接状态不一致。
 func (c *WSConn) finishClose() {
-	close(c.finished)
-	if metrics.ConnsActive != nil {
-		metrics.ConnsActive.Sub(1)
-	}
+	metrics.ConnDec()
 	if c.onClose != nil {
 		c.onClose(c)
 	}
+	close(c.finished)
 }
 
 // Done 返回关闭完成的 channel（两个循环都退出、清理已完成）。

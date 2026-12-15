@@ -94,3 +94,49 @@ func TestHandlerNilBeforeInit(t *testing.T) {
 		t.Error("Init 后 Handler 不应为 nil")
 	}
 }
+
+// 网关连接与准入指标：辅助函数计数正确，/metrics 输出包含全部指标。
+func TestGatewayMetricHelpers(t *testing.T) {
+	metrics.Init()
+
+	h0 := testutil.ToFloat64(metrics.HandshakeTotal)
+	r0 := testutil.ToFloat64(metrics.AdmitRejectedTotal)
+	c0 := testutil.ToFloat64(metrics.ConnCloseTotal.WithLabelValues("4011"))
+	s0 := testutil.ToFloat64(metrics.SlowConsumerTotal)
+
+	metrics.HandshakeInc()
+	metrics.HandshakeInc()
+	metrics.AdmitRejectedInc()
+	metrics.CloseCodeInc(4011)
+	metrics.CloseCodeInc(4011)
+	metrics.SlowConsumerInc()
+	metrics.ObserveSendQueueLength(3)
+
+	if got := testutil.ToFloat64(metrics.HandshakeTotal); got != h0+2 {
+		t.Errorf("HandshakeTotal = %v, want %v", got, h0+2)
+	}
+	if got := testutil.ToFloat64(metrics.AdmitRejectedTotal); got != r0+1 {
+		t.Errorf("AdmitRejectedTotal = %v, want %v", got, r0+1)
+	}
+	if got := testutil.ToFloat64(metrics.ConnCloseTotal.WithLabelValues("4011")); got != c0+2 {
+		t.Errorf("ConnCloseTotal{4011} = %v, want %v", got, c0+2)
+	}
+	if got := testutil.ToFloat64(metrics.SlowConsumerTotal); got != s0+1 {
+		t.Errorf("SlowConsumerTotal = %v, want %v", got, s0+1)
+	}
+
+	rec := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	body, _ := io.ReadAll(rec.Result().Body)
+	for _, name := range []string{
+		"im_handshake_total",
+		"im_admit_rejected_total",
+		"im_conn_close_total",
+		"im_send_queue_length",
+		"im_slow_consumer_total",
+	} {
+		if !strings.Contains(string(body), name) {
+			t.Errorf("/metrics 输出缺少 %s", name)
+		}
+	}
+}
