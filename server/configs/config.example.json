@@ -82,6 +82,12 @@
     }
   },
   "gateway": {
+    "id": "",
+    "listen": {
+      "ws": ":8080",
+      "grpc": ":9091",
+      "advertise": ""
+    },
     "auth_timeout": "5s",
     "heartbeat_sec": 30,
     "proto_version": 1,

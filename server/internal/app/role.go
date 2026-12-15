@@ -32,9 +32,12 @@ type Role interface {
 
 // Deps 是构造角色所需的依赖。
 type Deps struct {
-	Cfg     *config.Config
-	Log     *slog.Logger
-	Version string
+	Cfg *config.Config
+	// ConfigStore 是可选的配置热更新 Store；非空时角色每次读取最新配置快照
+	// （多端策略、路由 TTL、准入限速等热更新依赖它）。为空时退回静态 Cfg。
+	ConfigStore *config.Store
+	Log         *slog.Logger
+	Version     string
 	// Auth 是 JWT 签验器。网关用它校验每一条连接，API 角色用它签发 token。
 	Auth *auth.Keys
 }

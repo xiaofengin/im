@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -105,18 +106,63 @@ func New(v Verifier, seq UserSeqQuerier, cfg Config, log *slog.Logger) (*Flow, e
 // 超时计时从调用时开始：5 秒内没有完成鉴权（包括一条帧都没收到）
 // 就关闭 4006。
 func (f *Flow) Handler(c conn.Conn, inner conn.FrameHandler) conn.FrameHandler {
-	var authed atomic.Bool
+	h, bind := f.Bind(inner)
+	bind(c)
+	return h
+}
 
-	// AfterFunc 到期只触发一次，鉴权成功时 Stop；连接先死时
-	// Close 是幂等 no-op。没有 goroutine 泄漏问题。
+// Bind 创建一个尚未绑定连接的帧处理器，返回 handler 与 bind 函数。
+//
+// conn.NewWSConn 需要先拿到 handler 才能创建 Conn，而鉴权超时需要回调
+// Conn.Close()，两者形成循环依赖。装配顺序：
+//
+//	h, bind := flow.Bind(inner)
+//	c, err := conn.NewWSConn(ws, id, addr, wsCfg, h, onClose)
+//	if err == nil {
+//	    bind(c)
+//	}
+//
+// 超时计时从 Bind 调用时开始；若超时在 bind 之前触发，会在 bind 时补发
+// 4006 关闭（除非期间已完成鉴权）。连接先死时 Close 是幂等 no-op。
+func (f *Flow) Bind(inner conn.FrameHandler) (conn.FrameHandler, func(conn.Conn)) {
+	var (
+		mu       sync.Mutex
+		bound    conn.Conn
+		timedOut bool
+		authed   atomic.Bool
+	)
+	fireTimeout := func(c conn.Conn) {
+		metrics.AuthTotalInc("timeout")
+		c.Close(4006, "鉴权超时")
+	}
 	timer := time.AfterFunc(f.cfg.Timeout, func() {
-		if !authed.Load() {
-			metrics.AuthTotalInc("timeout")
-			c.Close(4006, "鉴权超时")
+		if authed.Load() {
+			return
 		}
+		mu.Lock()
+		c := bound
+		if c == nil {
+			timedOut = true
+			mu.Unlock()
+			return
+		}
+		mu.Unlock()
+		if authed.Load() {
+			return
+		}
+		fireTimeout(c)
 	})
-
-	return func(ctx context.Context, c conn.Conn, frame *framev1.Frame) error {
+	bind := func(c conn.Conn) {
+		mu.Lock()
+		bound = c
+		fire := timedOut && !authed.Load()
+		timedOut = false
+		mu.Unlock()
+		if c != nil && fire {
+			fireTimeout(c)
+		}
+	}
+	handler := func(ctx context.Context, c conn.Conn, frame *framev1.Frame) error {
 		if authed.Load() {
 			return inner(ctx, c, frame)
 		}
@@ -129,6 +175,7 @@ func (f *Flow) Handler(c conn.Conn, inner conn.FrameHandler) conn.FrameHandler {
 		// 自然收尾（下一帧读不到），避免覆盖我们指定的关闭码。
 		return nil
 	}
+	return handler, bind
 }
 
 // authenticate 处理 AUTH 帧。返回 true 表示鉴权成功。

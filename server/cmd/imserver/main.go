@@ -142,10 +142,11 @@ func run() error {
 	}
 
 	deps := app.Deps{
-		Cfg:     cfg,
-		Log:     log,
-		Version: version.Version,
-		Auth:    jwtKeys,
+		Cfg:         cfg,
+		ConfigStore: store,
+		Log:         log,
+		Version:     version.Version,
+		Auth:        jwtKeys,
 	}
 
 	roles, err := app.Resolve(roleNames, deps)

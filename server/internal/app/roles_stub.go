@@ -78,11 +78,6 @@ func NewAPIRole(deps Deps) (Role, error) {
 	return newStubRole("api", deps, "P12"), nil
 }
 
-// NewGatewayRole 构造 WebSocket 网关角色，P2 实现。
-func NewGatewayRole(deps Deps) (Role, error) {
-	return newStubRole("gateway", deps, "P2"), nil
-}
-
 // NewJanitorRole 构造定时任务角色（数据过期清理等），P10 实现。
 func NewJanitorRole(deps Deps) (Role, error) {
 	return newStubRole("janitor", deps, "P10"), nil

@@ -201,6 +201,11 @@ func (m MultiDeviceConfig) ClassOf(platform int32) string {
 
 // GatewayConfig 是网关（长连接）配置。
 type GatewayConfig struct {
+	// ID 是本网关实例 ID（写入路由 gateway_id 与 etcd 注册键）。为空时启动时
+	// 使用 "hostname-pid"；K8s 建议显式配置为 Pod 名。
+	ID string `json:"id"`
+	// Listen 是网关监听地址配置。
+	Listen GatewayListenConfig `json:"listen"`
 	// AuthTimeout 是接受连接后等待首帧 AUTH 的时间，超时关闭 4006。默认 5s。
 	AuthTimeout Duration `json:"auth_timeout"`
 	// HeartbeatSec 是下发给客户端的心跳间隔（秒），PING 由客户端主动发。默认 30。
@@ -244,6 +249,17 @@ type DrainConfig struct {
 	// WaitTimeout 是全部 4011 发出后等待连接完全关闭（关闭帧送出）的最长时间。
 	// 默认 15s。
 	WaitTimeout Duration `json:"wait_timeout"`
+}
+
+// GatewayListenConfig 是网关监听地址配置（P2-13 网关装配）。
+type GatewayListenConfig struct {
+	// WS 是 WebSocket HTTP 监听地址，默认 ":8080"。
+	WS string `json:"ws"`
+	// GRPC 是内部 gRPC 监听地址（internal.Gateway 下行服务），默认 ":9091"。
+	GRPC string `json:"grpc"`
+	// Advertise 是注册到 etcd 的 gRPC 地址（其他网关/Logic 可达）。
+	// 为空时使用 GRPC 实际监听地址；K8s 建议填 Pod IP 或 Service 地址。
+	Advertise string `json:"advertise"`
 }
 
 // UplinkConfig 是网关到 Logic 的 gRPC 上行转发配置（P2-8）。
@@ -368,6 +384,10 @@ func Default() *Config {
 			},
 		},
 		Gateway: GatewayConfig{
+			Listen: GatewayListenConfig{
+				WS:   ":8080",
+				GRPC: ":9091",
+			},
 			AuthTimeout:        Duration(5 * time.Second),
 			HeartbeatSec:       30,
 			ProtoVersion:       1,
@@ -542,6 +562,12 @@ func (c *Config) Validate() error {
 		errs = append(errs, "snowflake.etcd_lease_ttl 必须大于 0")
 	}
 
+	if c.Gateway.Listen.WS == "" {
+		errs = append(errs, "gateway.listen.ws 不能为空")
+	}
+	if c.Gateway.Listen.GRPC == "" {
+		errs = append(errs, "gateway.listen.grpc 不能为空")
+	}
 	if c.Gateway.AuthTimeout <= 0 {
 		errs = append(errs, "gateway.auth_timeout 必须大于 0")
 	}

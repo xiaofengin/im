@@ -495,3 +495,46 @@ func TestOnAuthenticatedHookInternalError(t *testing.T) {
 		t.Errorf("closeCode = %d, want 1001", c.closeCode)
 	}
 }
+
+// Bind：超时在 bind 之前触发时，bind 后补发 4006 关闭。
+func TestBindTimeoutBeforeBind(t *testing.T) {
+	env := newTestEnv(t)
+	cfg := testConfig()
+	cfg.Timeout = 30 * time.Millisecond
+	f, err := authflow.New(env.keys, nil, cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, bind := f.Bind(func(context.Context, conn.Conn, *framev1.Frame) error { return nil })
+
+	time.Sleep(60 * time.Millisecond)
+	c := &stubConn{}
+	bind(c)
+	if !c.Closed() {
+		t.Fatal("超时后 bind 应关闭连接")
+	}
+	if c.closeCode != 4006 {
+		t.Errorf("closeCode = %d, want 4006", c.closeCode)
+	}
+}
+
+// Bind：bind 之前已完成鉴权，超时不再关闭连接。
+func TestBindAuthBeforeBindNoTimeout(t *testing.T) {
+	env := newTestEnv(t)
+	cfg := testConfig()
+	cfg.Timeout = 40 * time.Millisecond
+	f, err := authflow.New(env.keys, nil, cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &stubConn{}
+	h, bind := f.Bind(func(context.Context, conn.Conn, *framev1.Frame) error { return nil })
+	if err := h(context.Background(), c, authFrame(t, env.token(t, "u1"), 1)); err != nil {
+		t.Fatal(err)
+	}
+	bind(c)
+	time.Sleep(80 * time.Millisecond)
+	if c.Closed() {
+		t.Fatalf("鉴权成功后不应超时关闭，closeCode=%d", c.closeCode)
+	}
+}

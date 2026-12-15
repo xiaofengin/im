@@ -402,3 +402,36 @@ func TestDrainConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+// 网关监听地址配置的默认值与校验。
+func TestGatewayListenValidation(t *testing.T) {
+	base := func() *Config {
+		cfg := Default()
+		cfg.MySQL.DSN = "u:p@tcp(127.0.0.1:3306)/im"
+		cfg.JWT.PrivateKey = "a.pem"
+		cfg.JWT.PublicKey = "b.pem"
+		return cfg
+	}
+	l := base().Gateway.Listen
+	if l.WS != ":8080" || l.GRPC != ":9091" {
+		t.Errorf("默认监听 = %+v, want :8080 / :9091", l)
+	}
+	for _, tc := range []struct {
+		name    string
+		mutate  func(*GatewayListenConfig)
+		wantErr bool
+	}{
+		{"合法", func(*GatewayListenConfig) {}, false},
+		{"WS 为空", func(l *GatewayListenConfig) { l.WS = "" }, true},
+		{"GRPC 为空", func(l *GatewayListenConfig) { l.GRPC = "" }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base()
+			tc.mutate(&cfg.Gateway.Listen)
+			err := cfg.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() err = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}

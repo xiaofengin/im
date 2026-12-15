@@ -817,3 +817,43 @@ func TestManagerConcurrentRegister(t *testing.T) {
 		t.Fatalf("路由指向 conn %d，本地索引却是 conn %d", routes[0].ConnID, conns[0].ID())
 	}
 }
+
+// 验收标准：快速重连 1000 次，路由始终指向最新连接（旧连接的 OnClose
+// 比对删除不会误删新路由）。
+func TestManagerRapidReconnect1000RouteLatest(t *testing.T) {
+	_, reg := newRegistry(t)
+	provider := &fakeProvider{}
+	provider.set(testConfig("kick", map[string]int{"mobile": 1}))
+	m, mgr := newManager(t, reg, provider, route.ManagerOptions{})
+	ctx := context.Background()
+
+	var prev *stubConn
+	for i := 0; i < 1000; i++ {
+		c := newStub("u1", "d1", int32(commonv1.Platform_PLATFORM_IOS))
+		if err := m.Register(ctx, c); err != nil {
+			t.Fatalf("第 %d 次注册: %v", i, err)
+		}
+		routes, err := reg.Lookup(ctx, "u1")
+		if err != nil {
+			t.Fatalf("第 %d 次 Lookup: %v", i, err)
+		}
+		if len(routes) != 1 || routes[0].ConnID != c.ID() {
+			t.Fatalf("第 %d 次路由 = %+v, want conn %d", i, routes, c.ID())
+		}
+		if prev != nil {
+			m.OnClose(prev) // 旧连接关闭晚于新连接注册
+			routes, err = reg.Lookup(ctx, "u1")
+			if err != nil {
+				t.Fatalf("第 %d 次 Lookup(旧连接关闭后): %v", i, err)
+			}
+			if len(routes) != 1 || routes[0].ConnID != c.ID() {
+				t.Fatalf("第 %d 次旧连接 OnClose 后路由 = %+v, want conn %d", i, routes, c.ID())
+			}
+		}
+		prev = c
+	}
+	conns := mgr.ByUID("u1")
+	if len(conns) != 1 || conns[0].ID() != prev.ID() {
+		t.Fatalf("最终本地索引 %d 条，want conn %d", len(conns), prev.ID())
+	}
+}
