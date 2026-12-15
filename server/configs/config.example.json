@@ -27,11 +27,15 @@
     "dial_timeout": "3s"
   },
   "kafka": {
-    "brokers": ["127.0.0.1:9092"],
+    "brokers": [
+      "127.0.0.1:9092"
+    ],
     "client_id": "imserver"
   },
   "etcd": {
-    "endpoints": ["127.0.0.1:2379"],
+    "endpoints": [
+      "127.0.0.1:2379"
+    ],
     "dial_timeout": "3s",
     "prefix": "/im",
     "register_ttl": "30s"
@@ -60,16 +64,29 @@
     }
   },
   "retention": {
-    "single": { "days": 365, "max_messages": 10000 },
-    "group": { "days": 365, "max_messages": 50000 },
-    "system": { "days": 90, "max_messages": 1000 },
+    "single": {
+      "days": 365,
+      "max_messages": 10000
+    },
+    "group": {
+      "days": 365,
+      "max_messages": 50000
+    },
+    "system": {
+      "days": 90,
+      "max_messages": 1000
+    },
     "user_events_days": 30,
     "run_at": "04:00",
     "batch_size": 2000,
     "batch_pause": "50ms"
   },
   "multi_device": {
-    "limits": { "mobile": 1, "pc": 1, "web": 3 },
+    "limits": {
+      "mobile": 1,
+      "pc": 1,
+      "web": 3
+    },
     "mode": "kick",
     "platform_class": {
       "1": "mobile",
@@ -132,5 +149,28 @@
     "advertise": "",
     "request_timeout": "10s",
     "queue_size": 256
+  },
+  "channel_types": {
+    "messaging": {
+      "enabled": true,
+      "max_members": 0,
+      "full_push_threshold": 1000,
+      "allow_user_send": true,
+      "read_receipts": true
+    },
+    "group": {
+      "enabled": true,
+      "max_members": 500,
+      "full_push_threshold": 1000,
+      "allow_user_send": true,
+      "read_receipts": true
+    },
+    "system": {
+      "enabled": true,
+      "max_members": 0,
+      "full_push_threshold": 1000,
+      "allow_user_send": false,
+      "read_receipts": false
+    }
   }
 }

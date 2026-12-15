@@ -68,6 +68,8 @@ type Config struct {
 	Gateway GatewayConfig `json:"gateway"`
 	// Logic 是 Logic 业务服务配置。
 	Logic LogicConfig `json:"logic"`
+	// ChannelTypes 是内置频道类型（messaging / group / system）的配置（P3-2）。
+	ChannelTypes ChannelTypesConfig `json:"channel_types"`
 	// Observability 是指标与链路追踪配置（见 pkg/metrics、pkg/tracing）。
 	Observability ObservabilityConfig `json:"observability"`
 }
@@ -270,6 +272,38 @@ type LogicConfig struct {
 	QueueSize int `json:"queue_size"`
 }
 
+// ChannelTypesConfig 是内置三种频道类型的配置（P3-2）。
+//
+// 类型名与 ConvType / cid 前缀的对应关系是内置固定的：
+//
+//	messaging -> 单聊（CONV_TYPE_SINGLE=1，cid 前缀 "s:"）
+//	group     -> 群聊（CONV_TYPE_GROUP=2，cid 前缀 "g:"）
+//	system    -> 系统通知（CONV_TYPE_SYSTEM=4，cid 前缀 "n:"）
+//
+// 这里只放各类型可调的运行参数。文件里只写需要修改的字段即可，其余保留默认值。
+type ChannelTypesConfig struct {
+	Messaging ChannelTypeConfig `json:"messaging"`
+	Group     ChannelTypeConfig `json:"group"`
+	System    ChannelTypeConfig `json:"system"`
+}
+
+// ChannelTypeConfig 是单个频道类型的参数（见 internal/logic/channeltype）。
+type ChannelTypeConfig struct {
+	// Enabled 是否允许创建/使用该类型频道。默认 true。
+	Enabled bool `json:"enabled"`
+	// MaxMembers 是频道成员数上限；0 表示不限制。
+	// group 默认 500；messaging（固定 2 人）与 system（固定 1 人）不使用该字段。
+	MaxMembers int `json:"max_members"`
+	// FullPushThreshold 是成员数超过该值后改用 channel.notify 合并通知的阈值；
+	// 0 表示不启用合并通知（始终推送完整事件）。默认 1000。
+	FullPushThreshold uint32 `json:"full_push_threshold"`
+	// AllowUserSend 是普通用户能否向该类型频道发送消息。
+	// messaging / group 默认 true；system 默认 false（只能由 admin 或 REST 发送）。
+	AllowUserSend bool `json:"allow_user_send"`
+	// ReadReceipts 是否启用已读回执。messaging / group 默认 true；system 默认 false。
+	ReadReceipts bool `json:"read_receipts"`
+}
+
 // GatewayListenConfig 是网关监听地址配置（P2-13 网关装配）。
 type GatewayListenConfig struct {
 	// WS 是 WebSocket HTTP 监听地址，默认 ":8080"。
@@ -449,6 +483,29 @@ func Default() *Config {
 			Listen:         ":9100",
 			RequestTimeout: Duration(10 * time.Second),
 			QueueSize:      256,
+		},
+		ChannelTypes: ChannelTypesConfig{
+			Messaging: ChannelTypeConfig{
+				Enabled:           true,
+				MaxMembers:        0,
+				FullPushThreshold: 1000,
+				AllowUserSend:     true,
+				ReadReceipts:      true,
+			},
+			Group: ChannelTypeConfig{
+				Enabled:           true,
+				MaxMembers:        500,
+				FullPushThreshold: 1000,
+				AllowUserSend:     true,
+				ReadReceipts:      true,
+			},
+			System: ChannelTypeConfig{
+				Enabled:           true,
+				MaxMembers:        0,
+				FullPushThreshold: 1000,
+				AllowUserSend:     false,
+				ReadReceipts:      false,
+			},
 		},
 		Observability: ObservabilityConfig{
 			Metrics: MetricsConfig{
@@ -675,6 +732,18 @@ func (c *Config) Validate() error {
 	}
 	if c.Logic.QueueSize <= 0 {
 		errs = append(errs, "logic.queue_size 必须大于 0")
+	}
+	for _, ct := range []struct {
+		name string
+		cfg  ChannelTypeConfig
+	}{
+		{"messaging", c.ChannelTypes.Messaging},
+		{"group", c.ChannelTypes.Group},
+		{"system", c.ChannelTypes.System},
+	} {
+		if ct.cfg.MaxMembers < 0 {
+			errs = append(errs, fmt.Sprintf("channel_types.%s.max_members 不能为负数，实际 %d", ct.name, ct.cfg.MaxMembers))
+		}
 	}
 
 	switch c.MultiDevice.Mode {
