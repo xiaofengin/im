@@ -342,3 +342,27 @@ func TestMultiDeviceClassOf(t *testing.T) {
 		t.Errorf("未配置 platform ClassOf = %q, want 空", got)
 	}
 }
+
+// etcd 服务注册租约配置的默认值与校验。
+func TestEtcdRegisterTTLValidation(t *testing.T) {
+	base := func() *Config {
+		cfg := Default()
+		cfg.MySQL.DSN = "u:p@tcp(127.0.0.1:3306)/im"
+		cfg.JWT.PrivateKey = "a.pem"
+		cfg.JWT.PublicKey = "b.pem"
+		return cfg
+	}
+	if got := base().Etcd.RegisterTTL.Std(); got != 30*time.Second {
+		t.Errorf("默认 etcd.register_ttl = %v, want 30s", got)
+	}
+	cfg := base()
+	cfg.Etcd.RegisterTTL = 0
+	if err := cfg.Validate(); err == nil {
+		t.Error("register_ttl 为零应校验失败")
+	}
+	cfg = base()
+	cfg.Etcd.RegisterTTL = Duration(10 * time.Second)
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("register_ttl 合法时不应失败: %v", err)
+	}
+}

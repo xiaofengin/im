@@ -33,7 +33,8 @@
   "etcd": {
     "endpoints": ["127.0.0.1:2379"],
     "dial_timeout": "3s",
-    "prefix": "/im"
+    "prefix": "/im",
+    "register_ttl": "30s"
   },
   "jwt": {
     "issuer": "im",

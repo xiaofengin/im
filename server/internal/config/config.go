@@ -116,6 +116,9 @@ type EtcdConfig struct {
 	Endpoints   []string `json:"endpoints"`
 	DialTimeout Duration `json:"dial_timeout"`
 	Prefix      string   `json:"prefix"`
+	// RegisterTTL 是服务实例注册键的租约时长（P2-10）。实例与 etcd
+	// 失联超过该时长后注册键被自动清理，发现方收到删除事件。默认 30s。
+	RegisterTTL Duration `json:"register_ttl"`
 }
 
 // JWTConfig 是 token 签发与校验配置。
@@ -312,6 +315,7 @@ func Default() *Config {
 			Endpoints:   []string{"127.0.0.1:2379"},
 			DialTimeout: Duration(3 * time.Second),
 			Prefix:      "/im",
+			RegisterTTL: Duration(30 * time.Second),
 		},
 		JWT: JWTConfig{
 			Issuer:    "im",
@@ -488,6 +492,9 @@ func (c *Config) Validate() error {
 	}
 	if len(c.Etcd.Endpoints) == 0 {
 		errs = append(errs, "etcd.endpoints 不能为空")
+	}
+	if c.Etcd.RegisterTTL <= 0 {
+		errs = append(errs, "etcd.register_ttl 必须大于 0")
 	}
 	if c.JWT.PrivateKey == "" || c.JWT.PublicKey == "" {
 		errs = append(errs, "jwt.private_key 与 jwt.public_key 不能为空")
