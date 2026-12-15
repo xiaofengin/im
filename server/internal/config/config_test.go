@@ -250,3 +250,45 @@ func TestAdmitConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+// 单连接防护配置的默认值与校验。
+func TestGatewayLimitsConfigValidation(t *testing.T) {
+	base := func() *Config {
+		cfg := Default()
+		cfg.MySQL.DSN = "u:p@tcp(127.0.0.1:3306)/im"
+		cfg.JWT.PrivateKey = "a.pem"
+		cfg.JWT.PublicKey = "b.pem"
+		return cfg
+	}
+	l := base().Gateway.Limits
+	if l.FrameRate != 50 || l.FrameBurst != 50 || l.FrameRejectLimit != 20 {
+		t.Errorf("默认限流 = rate %v burst %d reject %d, want 50/50/20", l.FrameRate, l.FrameBurst, l.FrameRejectLimit)
+	}
+	if l.MaxFrameBytes != 64<<10 || l.SendQueueSize != 256 || l.WriteTimeout.Std() != 10*time.Second {
+		t.Errorf("默认帧/队列/写超时 = %d/%d/%v", l.MaxFrameBytes, l.SendQueueSize, l.WriteTimeout.Std())
+	}
+
+	cases := []struct {
+		name    string
+		mutate  func(*GatewayLimitsConfig)
+		wantErr bool
+	}{
+		{"合法", func(*GatewayLimitsConfig) {}, false},
+		{"帧速率为零", func(l *GatewayLimitsConfig) { l.FrameRate = 0 }, true},
+		{"突发为零", func(l *GatewayLimitsConfig) { l.FrameBurst = 0 }, true},
+		{"拒绝阈值为零", func(l *GatewayLimitsConfig) { l.FrameRejectLimit = 0 }, true},
+		{"帧上限为零", func(l *GatewayLimitsConfig) { l.MaxFrameBytes = 0 }, true},
+		{"队列为零", func(l *GatewayLimitsConfig) { l.SendQueueSize = 0 }, true},
+		{"写超时为零", func(l *GatewayLimitsConfig) { l.WriteTimeout = 0 }, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base()
+			tc.mutate(&cfg.Gateway.Limits)
+			err := cfg.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() err = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}

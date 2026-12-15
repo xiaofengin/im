@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	framev1 "github.com/xiaofeng/im/server/gen/proto/im/frame/v1"
 	"github.com/xiaofeng/im/server/internal/gateway/conn"
 	"github.com/xiaofeng/im/server/internal/gateway/framecode"
@@ -25,6 +26,11 @@ type testServer struct {
 
 func newTestServer(t *testing.T, handler conn.FrameHandler, onClose conn.CloseCallback) *testServer {
 	t.Helper()
+	return newTestServerWithConfig(t, conn.DefaultWSConfig(), handler, onClose)
+}
+
+func newTestServerWithConfig(t *testing.T, cfg conn.WSConfig, handler conn.FrameHandler, onClose conn.CloseCallback) *testServer {
+	t.Helper()
 	ts := &testServer{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +41,7 @@ func newTestServer(t *testing.T, handler conn.FrameHandler, onClose conn.CloseCa
 			return
 		}
 		id := time.Now().UnixNano()
-		c, err := conn.NewWSConn(ws, id, r.RemoteAddr, conn.DefaultWSConfig(), handler, onClose)
+		c, err := conn.NewWSConn(ws, id, r.RemoteAddr, cfg, handler, onClose)
 		if err != nil {
 			ws.Close(websocket.StatusInternalError, "")
 			return
@@ -358,5 +364,261 @@ func TestNewWSConnValidation(t *testing.T) {
 		return nil
 	}, nil); err == nil {
 		t.Error("nil ws 应报错")
+	}
+}
+
+// 超过单连接帧速率时回 10003 错误帧（同 cmd/req_id），且不交给 handler。
+func TestRateLimitReply10003(t *testing.T) {
+	fixed := time.Unix(1_700_000_000, 0)
+	cfg := conn.DefaultWSConfig()
+	cfg.FrameRate = 1
+	cfg.FrameBurst = 2
+	cfg.FrameRejectLimit = 10
+	cfg.Now = func() time.Time { return fixed }
+
+	handled := make(chan *framev1.Frame, 4)
+	ts := newTestServerWithConfig(t, cfg, func(_ context.Context, _ conn.Conn, f *framev1.Frame) error {
+		handled <- f
+		return nil
+	}, nil)
+	ws := dial(t, "ws"+ts.srv.URL[len("http"):]+"/ws")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for i := uint64(1); i <= 3; i++ {
+		payload, _ := framecode.Marshal(&framev1.Frame{Cmd: 200, ReqId: i})
+		if err := ws.Write(ctx, websocket.MessageBinary, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 前两帧放行交给 handler。
+	for i := 0; i < 2; i++ {
+		select {
+		case f := <-handled:
+			if f.Cmd != 200 {
+				t.Errorf("handler 收到 %+v", f)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("前两帧应交给 handler")
+		}
+	}
+
+	// 第三帧被限流：回 10003 响应帧，req_id 原样带回。
+	typ, data, err := ws.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if typ != websocket.MessageBinary {
+		t.Fatalf("帧类型 = %v", typ)
+	}
+	resp, err := framecode.Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Cmd != 200 || resp.ReqId != 3 {
+		t.Errorf("响应头 = %+v, want cmd=200 req_id=3", resp)
+	}
+	if resp.Flags&uint32(framev1.FrameFlag_FLAG_RESPONSE) == 0 {
+		t.Error("应置 FLAG_RESPONSE")
+	}
+	if resp.Code != int32(commonv1.Code_CODE_RATE_LIMITED) {
+		t.Errorf("code = %d, want 10003", resp.Code)
+	}
+	select {
+	case f := <-handled:
+		t.Errorf("被限流的帧不应交给 handler: %+v", f)
+	default:
+	}
+}
+
+// 连续超出限流达到阈值 → 断开（4007），之前每次回 10003。
+func TestRateLimitSustainedClose(t *testing.T) {
+	fixed := time.Unix(1_700_000_000, 0)
+	cfg := conn.DefaultWSConfig()
+	cfg.FrameRate = 1
+	cfg.FrameBurst = 1
+	cfg.FrameRejectLimit = 3
+	cfg.Now = func() time.Time { return fixed }
+
+	closed := make(chan conn.Conn, 1)
+	ts := newTestServerWithConfig(t, cfg, func(_ context.Context, _ conn.Conn, f *framev1.Frame) error {
+		return nil
+	}, func(c conn.Conn) { closed <- c })
+	ws := dial(t, "ws"+ts.srv.URL[len("http"):]+"/ws")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	// 第 1 帧放行；第 2、3 帧被拒各回一次 10003；第 4 帧是连续第 3 次拒绝 → 断开。
+	for i := uint64(1); i <= 4; i++ {
+		payload, _ := framecode.Marshal(&framev1.Frame{Cmd: 101, ReqId: i})
+		if err := ws.Write(ctx, websocket.MessageBinary, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got10003 := 0
+	var closeErr websocket.CloseError
+	for {
+		_, data, err := ws.Read(ctx)
+		if err != nil {
+			var ce websocket.CloseError
+			if errors.As(err, &ce) {
+				closeErr = ce
+			}
+			break
+		}
+		f, err := framecode.Unmarshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Code == int32(commonv1.Code_CODE_RATE_LIMITED) {
+			got10003++
+		}
+	}
+	if got10003 != 2 {
+		t.Errorf("收到 %d 个 10003 响应, want 2", got10003)
+	}
+	if int(closeErr.Code) != 4007 {
+		t.Errorf("关闭码 = %d, want 4007 (%v)", closeErr.Code, closeErr)
+	}
+	if closeErr.Reason != "持续超出限流" {
+		t.Errorf("关闭原因 = %q", closeErr.Reason)
+	}
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Error("服务端 onClose 未触发")
+	}
+}
+
+// 放行的帧会把连续拒绝计数清零：偶尔超限不会累积到断开。
+func TestRateLimitAllowedResets(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Unix(1_700_000_000, 0)
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+
+	cfg := conn.DefaultWSConfig()
+	cfg.FrameRate = 1
+	cfg.FrameBurst = 1
+	cfg.FrameRejectLimit = 3
+	cfg.Now = clock
+
+	handled := make(chan uint64, 16)
+	ts := newTestServerWithConfig(t, cfg, func(_ context.Context, _ conn.Conn, f *framev1.Frame) error {
+		handled <- f.ReqId
+		return nil
+	}, nil)
+	ws := dial(t, "ws"+ts.srv.URL[len("http"):]+"/ws")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	send := func(reqID uint64) {
+		t.Helper()
+		payload, _ := framecode.Marshal(&framev1.Frame{Cmd: 101, ReqId: reqID})
+		if err := ws.Write(ctx, websocket.MessageBinary, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitHandled := func(want uint64) {
+		t.Helper()
+		select {
+		case got := <-handled:
+			if got != want {
+				t.Fatalf("handler 收到 req_id=%d, want %d", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("req_id=%d 未被放行", want)
+		}
+	}
+
+	// 1 放行；2、3 拒绝（连续 2 次，未到阈值）。
+	send(1)
+	waitHandled(1)
+	send(2)
+	send(3)
+	// 等客户端收到两个 10003，确认拒绝已发生。
+	for i := 0; i < 2; i++ {
+		if _, _, err := ws.Read(ctx); err != nil {
+			t.Fatalf("读取 10003 响应失败: %v", err)
+		}
+	}
+
+	// 时间前进 1 秒补 1 个令牌：4 放行，清零连续计数。
+	advance(time.Second)
+	send(4)
+	waitHandled(4)
+
+	// 再连续 2 次拒绝（若计数未清零则已达阈值断开）。
+	send(5)
+	send(6)
+	for i := 0; i < 2; i++ {
+		if _, _, err := ws.Read(ctx); err != nil {
+			t.Fatalf("连接不应被断开: %v", err)
+		}
+	}
+
+	// 再补令牌，第 7 帧仍能放行。
+	advance(time.Second)
+	send(7)
+	waitHandled(7)
+}
+
+// 超上限帧（gzip 解压后超过上限）以协议关闭码 4007 关闭。
+func TestOversizeFrameClose4007(t *testing.T) {
+	ts := newTestServer(t, func(_ context.Context, _ conn.Conn, f *framev1.Frame) error {
+		return nil
+	}, nil)
+	ws := dial(t, "ws"+ts.srv.URL[len("http"):]+"/ws")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	// 128KB 全零压缩后很小，能通过 WebSocket 读上限，解压时触发帧上限。
+	payload, _ := framecode.Marshal(&framev1.Frame{Cmd: 101, Body: make([]byte, 128<<10)})
+	if err := ws.Write(ctx, websocket.MessageBinary, payload); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := ws.Read(ctx)
+	var ce websocket.CloseError
+	if !errors.As(err, &ce) {
+		t.Fatalf("应收到关闭帧, got %v", err)
+	}
+	if int(ce.Code) != 4007 || ce.Reason != "帧过大" {
+		t.Errorf("关闭 = %d %q, want 4007 帧过大", ce.Code, ce.Reason)
+	}
+}
+
+// 自定义最大帧大小同样作用于解压上限（配置可调）。
+func TestCustomMaxFrameBytes(t *testing.T) {
+	cfg := conn.DefaultWSConfig()
+	cfg.MaxFrameBytes = 512
+	ts := newTestServerWithConfig(t, cfg, func(_ context.Context, _ conn.Conn, f *framev1.Frame) error {
+		return nil
+	}, nil)
+	ws := dial(t, "ws"+ts.srv.URL[len("http"):]+"/ws")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	// 2000 字节零压缩后远小于 512，解压后超过 512 上限。
+	payload, _ := framecode.Marshal(&framev1.Frame{Cmd: 101, Body: make([]byte, 2000)})
+	if err := ws.Write(ctx, websocket.MessageBinary, payload); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := ws.Read(ctx)
+	var ce websocket.CloseError
+	if !errors.As(err, &ce) {
+		t.Fatalf("应收到关闭帧, got %v", err)
+	}
+	if int(ce.Code) != 4007 || ce.Reason != "帧过大" {
+		t.Errorf("关闭 = %d %q, want 4007 帧过大", ce.Code, ce.Reason)
 	}
 }

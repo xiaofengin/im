@@ -94,6 +94,14 @@
       "retry_after_min_sec": 1,
       "retry_after_max_sec": 10
     },
+    "limits": {
+      "frame_rate": 50,
+      "frame_burst": 50,
+      "frame_reject_limit": 20,
+      "max_frame_bytes": 65536,
+      "send_queue_size": 256,
+      "write_timeout": "10s"
+    },
     "client": {
       "recall_window_sec": 120,
       "edit_window_sec": 900,

@@ -148,3 +148,50 @@ func TestConcurrent(t *testing.T) {
 		<-done
 	}
 }
+
+// 解压结果超过上限但能在一次 Read 里读到 EOF 时也必须被拒绝。
+func TestGzipBombSingleRead(t *testing.T) {
+	zeros := make([]byte, 2000)
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	if _, err := w.Write(zeros); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+
+	f := &framev1.Frame{Cmd: 400, Flags: uint32(framev1.FrameFlag_FLAG_GZIP), Body: buf.Bytes()}
+	data, err := proto.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := framecode.UnmarshalLimit(data, 512); !errors.Is(err, framecode.ErrTooLarge) {
+		t.Errorf("解压结果 2000 > 512 应被拒绝, got %v", err)
+	}
+	// 上限足够时正常解码。
+	got, err := framecode.UnmarshalLimit(data, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Body) != 2000 {
+		t.Errorf("body 长度 = %d, want 2000", len(got.Body))
+	}
+}
+
+// UnmarshalLimit 的最小/默认语义。
+func TestUnmarshalLimit(t *testing.T) {
+	f := &framev1.Frame{Cmd: 101, Body: []byte("hello")}
+	data, err := proto.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := framecode.UnmarshalLimit(data, len(data)); err != nil {
+		t.Errorf("恰好等于上限应放行: %v", err)
+	}
+	if _, err := framecode.UnmarshalLimit(data, len(data)-1); !errors.Is(err, framecode.ErrTooLarge) {
+		t.Errorf("超过上限应拒绝, got %v", err)
+	}
+	// maxBytes <= 0 退回默认上限。
+	if _, err := framecode.UnmarshalLimit(data, 0); err != nil {
+		t.Errorf("上限 <=0 应使用默认值: %v", err)
+	}
+}

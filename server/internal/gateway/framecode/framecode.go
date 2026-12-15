@@ -57,10 +57,20 @@ func Marshal(f *framev1.Frame) ([]byte, error) {
 	return proto.Marshal(f)
 }
 
-// Unmarshal 把字节解码为 Frame。超过上限的输入直接拒绝，防止恶意构造的
-// 大 buffer 撑爆内存。
+// Unmarshal 把字节解码为 Frame。超过 MaxDecodeBytes 的输入直接拒绝，
+// 防止恶意构造的大 buffer 撑爆内存。
 func Unmarshal(data []byte) (*framev1.Frame, error) {
-	if len(data) > MaxDecodeBytes {
+	return UnmarshalLimit(data, MaxDecodeBytes)
+}
+
+// UnmarshalLimit 与 Unmarshal 相同，但按调用方给定的大小上限校验
+// （包括 gzip 解压后的 body 上限），用于网关把帧上限做成可配置的。
+// maxBytes <= 0 时退回 MaxDecodeBytes。
+func UnmarshalLimit(data []byte, maxBytes int) (*framev1.Frame, error) {
+	if maxBytes <= 0 {
+		maxBytes = MaxDecodeBytes
+	}
+	if len(data) > maxBytes {
 		return nil, ErrTooLarge
 	}
 	f := &framev1.Frame{}
@@ -68,7 +78,7 @@ func Unmarshal(data []byte) (*framev1.Frame, error) {
 		return nil, fmt.Errorf("framecode: 解码 Frame: %w", err)
 	}
 	if f.Flags&uint32(framev1.FrameFlag_FLAG_GZIP) != 0 {
-		body, err := gunzipBody(f.Body)
+		body, err := gunzipBody(f.Body, maxBytes)
 		if err != nil {
 			return nil, fmt.Errorf("framecode: 解压 body: %w", err)
 		}
@@ -93,7 +103,7 @@ func gzipBody(body []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func gunzipBody(body []byte) ([]byte, error) {
+func gunzipBody(body []byte, limit int) ([]byte, error) {
 	r, ok := readerPool.Get().(*gzip.Reader)
 	if !ok || r == nil {
 		var err error
@@ -108,7 +118,7 @@ func gunzipBody(body []byte) ([]byte, error) {
 	defer readerPool.Put(r)
 
 	// 上限之内解不出来就是损坏的帧。
-	out, err := readAllLimit(r, MaxDecodeBytes)
+	out, err := readAllLimit(r, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -121,14 +131,17 @@ func readAllLimit(r *gzip.Reader, limit int) ([]byte, error) {
 	for {
 		n, err := r.Read(buf)
 		out = append(out, buf[:n]...)
+		// 先检查上限再处理 err：Read 可能在同一调用里返回最后一段数据
+		// 与 io.EOF，若先按 EOF 返回就会漏掉最后一次长度检查
+		// （一次读 <= len(buf) 的解压炸弹会绕过上限）。
+		if len(out) > limit {
+			return nil, ErrTooLarge
+		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return out, nil
 			}
 			return nil, err
-		}
-		if len(out) > limit {
-			return nil, ErrTooLarge
 		}
 	}
 }

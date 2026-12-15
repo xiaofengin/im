@@ -9,9 +9,11 @@ import (
 
 	"github.com/coder/websocket"
 
+	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	framev1 "github.com/xiaofeng/im/server/gen/proto/im/frame/v1"
 	"github.com/xiaofeng/im/server/internal/gateway/framecode"
 	"github.com/xiaofeng/im/server/pkg/metrics"
+	"github.com/xiaofeng/im/server/pkg/ratelimit"
 )
 
 // WSConn 基于 coder/websocket 的 Conn 实现。
@@ -51,16 +53,31 @@ type WSConfig struct {
 	SendQueueSize int
 	// WriteTimeout 是单次写操作的超时。
 	WriteTimeout time.Duration
-	// MaxFrameBytes 是单帧大小上限（含 WebSocket 帧头）。
+	// MaxFrameBytes 是单帧大小上限（含 WebSocket 帧头），同时作用于
+	// WebSocket 读上限与 protobuf/解压后的帧上限。
 	MaxFrameBytes int64
+	// FrameRate 是单连接入站帧速率上限（帧/秒，所有帧，含 PING/AUTH）。
+	// 0 使用默认 50。
+	FrameRate float64
+	// FrameBurst 是单连接令牌桶容量（瞬时允许的突发帧数）。
+	// 0 使用默认值（等于 FrameRate 取整，至少 1）。
+	FrameBurst int
+	// FrameRejectLimit 是连续被限流拒绝多少帧后断开连接（4007）。
+	// 任一帧被放行会把连续计数清零；0 使用默认 20。
+	FrameRejectLimit int
+	// Now 注入时钟，仅供测试令牌桶补充。
+	Now func() time.Time
 }
 
 // DefaultWSConfig 返回生产默认值。
 func DefaultWSConfig() WSConfig {
 	return WSConfig{
-		SendQueueSize: 256,
-		WriteTimeout:  10 * time.Second,
-		MaxFrameBytes: 64 << 10,
+		SendQueueSize:    256,
+		WriteTimeout:     10 * time.Second,
+		MaxFrameBytes:    64 << 10,
+		FrameRate:        50,
+		FrameBurst:       50,
+		FrameRejectLimit: 20,
 	}
 }
 
@@ -84,6 +101,18 @@ func NewWSConn(ws *websocket.Conn, id int64, addr string, cfg WSConfig,
 	if cfg.MaxFrameBytes <= 0 {
 		cfg.MaxFrameBytes = 64 << 10
 	}
+	if cfg.FrameRate <= 0 {
+		cfg.FrameRate = 50
+	}
+	if cfg.FrameBurst <= 0 {
+		cfg.FrameBurst = int(cfg.FrameRate)
+		if cfg.FrameBurst < 1 {
+			cfg.FrameBurst = 1
+		}
+	}
+	if cfg.FrameRejectLimit <= 0 {
+		cfg.FrameRejectLimit = 20
+	}
 
 	c := &WSConn{
 		ws:       ws,
@@ -102,7 +131,7 @@ func NewWSConn(ws *websocket.Conn, id int64, addr string, cfg WSConfig,
 	ws.SetReadLimit(cfg.MaxFrameBytes)
 
 	go c.writeLoop(cfg.WriteTimeout)
-	go c.readLoop()
+	go c.readLoop(cfg)
 	return c, nil
 }
 
@@ -176,17 +205,25 @@ func (c *WSConn) Close(code int, reason string) {
 	})
 }
 
-// readLoop 读循环：解码帧 → 调 handler → handler 出错则关闭。
-func (c *WSConn) readLoop() {
+// readLoop 读循环：解码帧 → 限流 → 调 handler → handler 出错则关闭。
+func (c *WSConn) readLoop(cfg WSConfig) {
 	defer func() {
 		// readLoop 退出意味着底层连接已断；触发整体关闭并等待清理完成。
 		c.Close(int(StatusNormalClosure), "")
 		<-c.finished
 	}()
 
+	gate := newFrameGate(cfg)
+	maxBytes := int(cfg.MaxFrameBytes)
+
 	for {
 		typ, data, err := c.ws.Read(context.Background())
 		if err != nil {
+			// 超过 WebSocket 读上限时 coder/websocket 已自行发出 1009 关闭帧；
+			// 这里补记协议关闭码 4007，保证服务端状态与关闭原因一致。
+			if errors.Is(err, websocket.ErrMessageTooBig) {
+				c.Close(4007, "帧过大")
+			}
 			return
 		}
 		c.touch()
@@ -197,7 +234,7 @@ func (c *WSConn) readLoop() {
 			return
 		}
 
-		f, err := framecode.Unmarshal(data)
+		f, err := framecode.UnmarshalLimit(data, maxBytes)
 		if err != nil {
 			if errors.Is(err, framecode.ErrTooLarge) {
 				c.Close(4007, "帧过大")
@@ -208,11 +245,61 @@ func (c *WSConn) readLoop() {
 		}
 
 		metrics.IncFrames("in", f.Cmd)
+
+		// 单连接限流：所有帧（含 PING/AUTH）统一计数。
+		// 超限回 10003 错误帧且不交给 handler；连续超限达到阈值则断开，
+		// 防止客户端无视 10003 持续刷帧。
+		if !gate.allow() {
+			if gate.reject() >= cfg.FrameRejectLimit {
+				c.Close(4007, "持续超出限流")
+				return
+			}
+			_ = c.Send(context.Background(), &framev1.Frame{
+				Cmd:     f.Cmd,
+				ReqId:   f.ReqId,
+				Flags:   uint32(framev1.FrameFlag_FLAG_RESPONSE),
+				Code:    int32(commonv1.Code_CODE_RATE_LIMITED),
+				Msg:     "请求过于频繁",
+				TraceId: f.TraceId,
+			})
+			continue
+		}
+
 		if err := c.handler(context.Background(), c, f); err != nil {
 			c.Close(4007, err.Error())
 			return
 		}
 	}
+}
+
+// frameGate 是一条连接的帧速率闸门：令牌桶放行，连续拒绝计数决定是否断开。
+// 只在 readLoop goroutine 中调用，无需加锁；令牌桶本身并发安全。
+type frameGate struct {
+	bucket      *ratelimit.Bucket
+	consecutive int
+}
+
+func newFrameGate(cfg WSConfig) *frameGate {
+	var opts []ratelimit.Option
+	if cfg.Now != nil {
+		opts = append(opts, ratelimit.WithClock(cfg.Now))
+	}
+	return &frameGate{bucket: ratelimit.New(cfg.FrameRate, int64(cfg.FrameBurst), opts...)}
+}
+
+// allow 取令牌。放行时清零连续拒绝计数。
+func (g *frameGate) allow() bool {
+	if g.bucket.Allow() {
+		g.consecutive = 0
+		return true
+	}
+	return false
+}
+
+// reject 记录一次拒绝并返回新的连续拒绝次数。
+func (g *frameGate) reject() int {
+	g.consecutive++
+	return g.consecutive
 }
 
 // writeLoop 写循环：从队列取帧 → 编码 → 写出。

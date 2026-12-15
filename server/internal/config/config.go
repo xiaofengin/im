@@ -212,8 +212,29 @@ type GatewayConfig struct {
 	RouteRenewInterval Duration `json:"route_renew_interval"`
 	// Admit 是握手准入控制配置（见 protocol.md §10）。
 	Admit AdmitConfig `json:"admit"`
+	// Limits 是单连接防护配置（限流、帧大小、写队列）。
+	Limits GatewayLimitsConfig `json:"limits"`
 	// Client 是 AUTH 响应里下发给客户端的配置。
 	Client GatewayClientConfig `json:"client"`
+}
+
+// GatewayLimitsConfig 是单连接防护配置（见 protocol.md §10 与 P2-7）。
+type GatewayLimitsConfig struct {
+	// FrameRate 是单连接入站帧速率上限（帧/秒，所有帧）。默认 50。
+	FrameRate float64 `json:"frame_rate"`
+	// FrameBurst 是单连接令牌桶容量（瞬时突发帧数）。默认 50。
+	FrameBurst int `json:"frame_burst"`
+	// FrameRejectLimit 是连续被限流拒绝多少帧后断开连接（4007）。
+	// 任一帧放行会清零连续计数。默认 20。
+	FrameRejectLimit int `json:"frame_reject_limit"`
+	// MaxFrameBytes 是上行单帧大小上限（字节，含 WebSocket 帧头，
+	// 同时限制 gzip 解压后的 body）。默认 65536（64KB）。
+	MaxFrameBytes int64 `json:"max_frame_bytes"`
+	// SendQueueSize 是每连接写队列深度；队列满判定慢消费者并断开（4007）。
+	// 默认 256。
+	SendQueueSize int `json:"send_queue_size"`
+	// WriteTimeout 是单次 WebSocket 写超时。默认 10s。
+	WriteTimeout Duration `json:"write_timeout"`
 }
 
 // AdmitConfig 是握手准入（令牌桶）配置。超出时以 4010 关闭，关闭原因
@@ -320,6 +341,14 @@ func Default() *Config {
 				HandshakeBurst:   2000,
 				RetryAfterMinSec: 1,
 				RetryAfterMaxSec: 10,
+			},
+			Limits: GatewayLimitsConfig{
+				FrameRate:        50,
+				FrameBurst:       50,
+				FrameRejectLimit: 20,
+				MaxFrameBytes:    64 << 10,
+				SendQueueSize:    256,
+				WriteTimeout:     Duration(10 * time.Second),
 			},
 			Client: GatewayClientConfig{
 				RecallWindowSec:        120,
@@ -496,6 +525,24 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.Admit.RetryAfterMaxSec < c.Gateway.Admit.RetryAfterMinSec {
 		errs = append(errs, "gateway.admit.retry_after_max_sec 必须大于等于 retry_after_min_sec")
+	}
+	if c.Gateway.Limits.FrameRate <= 0 {
+		errs = append(errs, "gateway.limits.frame_rate 必须大于 0")
+	}
+	if c.Gateway.Limits.FrameBurst <= 0 {
+		errs = append(errs, "gateway.limits.frame_burst 必须大于 0")
+	}
+	if c.Gateway.Limits.FrameRejectLimit <= 0 {
+		errs = append(errs, "gateway.limits.frame_reject_limit 必须大于 0")
+	}
+	if c.Gateway.Limits.MaxFrameBytes <= 0 {
+		errs = append(errs, "gateway.limits.max_frame_bytes 必须大于 0")
+	}
+	if c.Gateway.Limits.SendQueueSize <= 0 {
+		errs = append(errs, "gateway.limits.send_queue_size 必须大于 0")
+	}
+	if c.Gateway.Limits.WriteTimeout <= 0 {
+		errs = append(errs, "gateway.limits.write_timeout 必须大于 0")
 	}
 	if c.Gateway.Client.TextMaxLen == 0 {
 		errs = append(errs, "gateway.client.text_max_len 不能为 0")
