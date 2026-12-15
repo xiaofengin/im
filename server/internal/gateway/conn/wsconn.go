@@ -36,6 +36,11 @@ type WSConn struct {
 	// finished 在清理（指标、onClose 回调）完成后关闭。
 	finished chan struct{}
 	finOnce  sync.Once
+	// wsClosed 在底层 WebSocket 的关闭帧写出、关闭握手结束（ws.Close 返回）后关闭。
+	// finished 早于 ws.Close（readLoop 的 defer 等待 finished），而优雅下线
+	// 需要确认 4011 关闭帧已经送达客户端、不会出现 1006，因此单独暴露 WaitClosed。
+	wsClosed  chan struct{}
+	closeOnce sync.Once
 
 	metaMu sync.RWMutex
 	meta   Meta
@@ -123,6 +128,7 @@ func NewWSConn(ws *websocket.Conn, id int64, addr string, cfg WSConfig,
 		sendCh:   make(chan *framev1.Frame, cfg.SendQueueSize),
 		done:     make(chan struct{}),
 		finished: make(chan struct{}),
+		wsClosed: make(chan struct{}),
 	}
 	c.lastActive.Store(time.Now().UnixNano())
 	c.closeReason.Store("")
@@ -310,6 +316,7 @@ func (c *WSConn) writeLoop(timeout time.Duration) {
 		// 而 readLoop 的 defer 会等待 finished channel，形成「先清理、后唤醒」的顺序。
 		c.finOnce.Do(c.finishClose)
 		_ = c.ws.Close(websocket.StatusCode(c.closeCode.Load()), c.closeReason.Load().(string))
+		c.closeOnce.Do(func() { close(c.wsClosed) })
 	}()
 
 	for {
@@ -368,6 +375,12 @@ func (c *WSConn) finishClose() {
 
 // Done 返回关闭完成的 channel（两个循环都退出、清理已完成）。
 func (c *WSConn) Done() <-chan struct{} { return c.finished }
+
+// WaitClosed 返回底层 WebSocket 关闭完成（关闭帧已发送、关闭握手结束）后
+// 关闭的 channel。比 Done 更晚：Done 在 onClose 回调完成时关闭，WaitClosed
+// 在 ws.Close 返回后关闭。优雅下线应等待它，确保 4011 关闭帧已写出，
+// 进程退出时客户端不会收到 1006。
+func (c *WSConn) WaitClosed() <-chan struct{} { return c.wsClosed }
 
 // StatusNormalClosure 是正常关闭码。
 const StatusNormalClosure = 1000

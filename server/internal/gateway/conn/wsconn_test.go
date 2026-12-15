@@ -317,6 +317,56 @@ func TestCloseIdempotent(t *testing.T) {
 	}
 }
 
+// WaitClosed 在关闭帧送出、关闭握手结束后关闭；关闭前不应关闭。
+func TestWaitClosed(t *testing.T) {
+	ready := make(chan *conn.WSConn, 1)
+	ts := newTestServer(t, func(_ context.Context, _ conn.Conn, f *framev1.Frame) error {
+		return nil
+	}, nil)
+	ts.onConn = func(c conn.Conn) { ready <- c.(*conn.WSConn) }
+
+	ws := dial(t, "ws"+ts.srv.URL[len("http"):]+"/ws")
+	c := <-ready
+
+	select {
+	case <-c.WaitClosed():
+		t.Fatal("未 Close 时 WaitClosed 不应关闭")
+	default:
+	}
+
+	readErr := make(chan error, 1)
+	go func() {
+		bg, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		for {
+			_, _, err := ws.Read(bg)
+			if err != nil {
+				readErr <- err
+				return
+			}
+		}
+	}()
+
+	c.Close(4011, `{"spread":60}`)
+	select {
+	case <-c.WaitClosed():
+	case <-time.After(2 * time.Second):
+		t.Fatal("WaitClosed 未关闭")
+	}
+	select {
+	case err := <-readErr:
+		var ce websocket.CloseError
+		if !errors.As(err, &ce) {
+			t.Fatalf("客户端读取错误 = %v, want CloseError", err)
+		}
+		if int(ce.Code) != 4011 || ce.Reason != `{"spread":60}` {
+			t.Errorf("客户端收到关闭 = %d %q, want 4011 {\"spread\":60}", ce.Code, ce.Reason)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待客户端收到关闭帧超时")
+	}
+}
+
 // Meta 读写。
 func TestMeta(t *testing.T) {
 	ready := make(chan conn.Conn, 1)

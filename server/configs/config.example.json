@@ -107,6 +107,12 @@
       "queue_size": 1024,
       "drain_timeout": "5s"
     },
+    "drain": {
+      "batch_size": 1000,
+      "batch_interval": "100ms",
+      "spread": "60s",
+      "wait_timeout": "15s"
+    },
     "client": {
       "recall_window_sec": 120,
       "edit_window_sec": 900,

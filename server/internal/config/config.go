@@ -226,8 +226,24 @@ type GatewayConfig struct {
 	Limits GatewayLimitsConfig `json:"limits"`
 	// Uplink 是网关 → Logic 上行转发的配置。
 	Uplink UplinkConfig `json:"uplink"`
+	// Drain 是网关优雅下线配置（P2-11）。
+	Drain DrainConfig `json:"drain"`
 	// Client 是 AUTH 响应里下发给客户端的配置。
 	Client GatewayClientConfig `json:"client"`
+}
+
+// DrainConfig 是网关优雅下线（摘除 → 分批 4011 → 等待连接关闭）配置。
+type DrainConfig struct {
+	// BatchSize 是每批发送 4011 关闭的连接数。默认 1000。
+	BatchSize int `json:"batch_size"`
+	// BatchInterval 是相邻两批之间的间隔，平滑客户端重连。默认 100ms。
+	BatchInterval Duration `json:"batch_interval"`
+	// Spread 是下发给客户端的重连随机窗口（4011 关闭原因 {"spread":N}），
+	// 客户端在 [0,spread] 秒内随机延迟后重连。默认 60s。
+	Spread Duration `json:"spread"`
+	// WaitTimeout 是全部 4011 发出后等待连接完全关闭（关闭帧送出）的最长时间。
+	// 默认 15s。
+	WaitTimeout Duration `json:"wait_timeout"`
 }
 
 // UplinkConfig 是网关到 Logic 的 gRPC 上行转发配置（P2-8）。
@@ -376,6 +392,12 @@ func Default() *Config {
 			Uplink: UplinkConfig{
 				QueueSize:    1024,
 				DrainTimeout: Duration(5 * time.Second),
+			},
+			Drain: DrainConfig{
+				BatchSize:     1000,
+				BatchInterval: Duration(100 * time.Millisecond),
+				Spread:        Duration(60 * time.Second),
+				WaitTimeout:   Duration(15 * time.Second),
 			},
 			Client: GatewayClientConfig{
 				RecallWindowSec:        120,
@@ -579,6 +601,18 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.Uplink.DrainTimeout <= 0 {
 		errs = append(errs, "gateway.uplink.drain_timeout 必须大于 0")
+	}
+	if c.Gateway.Drain.BatchSize <= 0 {
+		errs = append(errs, "gateway.drain.batch_size 必须大于 0")
+	}
+	if c.Gateway.Drain.BatchInterval <= 0 {
+		errs = append(errs, "gateway.drain.batch_interval 必须大于 0")
+	}
+	if c.Gateway.Drain.Spread <= 0 {
+		errs = append(errs, "gateway.drain.spread 必须大于 0")
+	}
+	if c.Gateway.Drain.WaitTimeout <= 0 {
+		errs = append(errs, "gateway.drain.wait_timeout 必须大于 0")
 	}
 	if c.Gateway.Client.TextMaxLen == 0 {
 		errs = append(errs, "gateway.client.text_max_len 不能为 0")

@@ -366,3 +366,39 @@ func TestEtcdRegisterTTLValidation(t *testing.T) {
 		t.Errorf("register_ttl 合法时不应失败: %v", err)
 	}
 }
+
+// 优雅下线配置的默认值与校验。
+func TestDrainConfigValidation(t *testing.T) {
+	base := func() *Config {
+		cfg := Default()
+		cfg.MySQL.DSN = "u:p@tcp(127.0.0.1:3306)/im"
+		cfg.JWT.PrivateKey = "a.pem"
+		cfg.JWT.PublicKey = "b.pem"
+		return cfg
+	}
+	d := base().Gateway.Drain
+	if d.BatchSize != 1000 || d.BatchInterval.Std() != 100*time.Millisecond ||
+		d.Spread.Std() != 60*time.Second || d.WaitTimeout.Std() != 15*time.Second {
+		t.Errorf("默认 drain = %+v, want 1000/100ms/60s/15s", d)
+	}
+	for _, tc := range []struct {
+		name    string
+		mutate  func(*DrainConfig)
+		wantErr bool
+	}{
+		{"合法", func(*DrainConfig) {}, false},
+		{"批次大小为零", func(d *DrainConfig) { d.BatchSize = 0 }, true},
+		{"批次间隔为零", func(d *DrainConfig) { d.BatchInterval = 0 }, true},
+		{"spread 为零", func(d *DrainConfig) { d.Spread = 0 }, true},
+		{"等待超时为零", func(d *DrainConfig) { d.WaitTimeout = 0 }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base()
+			tc.mutate(&cfg.Gateway.Drain)
+			err := cfg.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() err = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}
