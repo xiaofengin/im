@@ -22,6 +22,7 @@ import (
 	"github.com/xiaofeng/im/server/internal/gateway/route"
 	logicpkg "github.com/xiaofeng/im/server/internal/logic"
 	"github.com/xiaofeng/im/server/internal/logic/channeltype"
+	conversationpkg "github.com/xiaofeng/im/server/internal/logic/conversation"
 	"github.com/xiaofeng/im/server/internal/logic/fanout"
 	messagepkg "github.com/xiaofeng/im/server/internal/logic/message"
 	readpkg "github.com/xiaofeng/im/server/internal/logic/read"
@@ -240,6 +241,18 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err != nil {
 		return fail(err)
 	}
+	convStore, err := conversationpkg.NewMySQLStore(db, seqgen.New())
+	if err != nil {
+		return fail(err)
+	}
+	convSvc, err := conversationpkg.New(conversationpkg.Options{
+		Store:     convStore,
+		Publisher: publisher,
+		Logger:    log,
+	})
+	if err != nil {
+		return fail(err)
+	}
 	syncStore, err := syncpkg.NewMySQLStore(db)
 	if err != nil {
 		return fail(err)
@@ -271,6 +284,9 @@ func (r *logicRole) Start(ctx context.Context) error {
 	}
 	if err := srv.Register(framev1.Cmd_CMD_MARK_READ, readSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 MARK_READ 处理器: %w", err))
+	}
+	if err := srv.Register(framev1.Cmd_CMD_SET_CONV_SETTINGS, convSvc.Handle); err != nil {
+		return fail(fmt.Errorf("logic: 注册 SET_CONV_SETTINGS 处理器: %w", err))
 	}
 	for cmd, h := range map[framev1.Cmd]logicpkg.Handler{
 		framev1.Cmd_CMD_SYNC_USER_EVENTS:    syncSvc.HandleSyncUserEvents,
