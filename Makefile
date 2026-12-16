@@ -66,6 +66,12 @@ build: ## 编译 imserver 到 bin/
 run: build ## 单机形态运行（全部角色）
 	$(BIN_DIR)/imserver --config=$(SERVER_DIR)/configs/config.example.json --roles=all
 
+.PHONY: build-imcli
+build-imcli: ## 编译临时命令行调试客户端 imcli 到 bin/
+	@mkdir -p $(BIN_DIR)
+	cd $(ROOT)/tools/imcli && CGO_ENABLED=0 go build -trimpath -o $(BIN_DIR)/imcli .
+	@echo "已生成 $(BIN_DIR)/imcli"
+
 .PHONY: test
 test: ## 单元测试（含 -race）
 	cd $(SERVER_DIR) && go test -race -count=1 ./...
