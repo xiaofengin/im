@@ -77,6 +77,12 @@ type EventPublisher interface {
 	PublishEvent(ctx context.Context, recipients []string, event *eventv1.Event) error
 }
 
+// ChannelEventProducer 把会话事件写入 Kafka im.channel.events（*kafka.Producer 满足）。
+// 可为 nil：只写库不写 Kafka（单元测试或暂未装配时）。
+type ChannelEventProducer interface {
+	PublishChannelEvent(ctx context.Context, event *eventv1.Event) error
+}
+
 // Options 是 New 的参数。Store、IDs、Config、Types 均必填。
 type Options struct {
 	Store  Store
@@ -85,6 +91,8 @@ type Options struct {
 	Types  TypeProvider
 	// Publisher 是异步在线投递（fanout），可为 nil。
 	Publisher EventPublisher
+	// Kafka 是异步 Kafka 生产（im.channel.events），可为 nil。
+	Kafka ChannelEventProducer
 	// Logger 可为 nil。
 	Logger *slog.Logger
 	// Clock 注入时钟，仅供测试；默认 time.Now。
@@ -98,6 +106,7 @@ type Service struct {
 	cfg   ConfigProvider
 	types TypeProvider
 	pub   EventPublisher
+	kafka ChannelEventProducer
 	log   *slog.Logger
 	clock func() time.Time
 }
@@ -130,6 +139,7 @@ func New(opts Options) (*Service, error) {
 		cfg:   opts.Config,
 		types: opts.Types,
 		pub:   opts.Publisher,
+		kafka: opts.Kafka,
 		log:   log,
 		clock: clock,
 	}, nil
@@ -241,17 +251,27 @@ func (s *Service) Send(ctx context.Context, senderUID string, req *messagev1.Sen
 	return resp, nil
 }
 
-// publishAsync 在后台把刚落库的完整事件推给频道成员的在线设备。
+// publishAsync 在后台把刚落库的完整事件写入 Kafka（im.channel.events）
+// 并推给频道成员的在线设备。
 // 使用脱离请求取消/超时的上下文（handler 返回后请求 ctx 会被取消），
 // 带独立总超时，防止慢网关堆积 goroutine。
 func (s *Service) publishAsync(ctx context.Context, ch *sqlcgen.Channel, senderUID string, event *eventv1.Event) {
-	if s.pub == nil || ch == nil || event == nil {
+	if (s.pub == nil && s.kafka == nil) || ch == nil || event == nil {
 		return
 	}
 	base := context.WithoutCancel(ctx)
 	go func() {
 		fctx, cancel := context.WithTimeout(base, fanoutTimeout)
 		defer cancel()
+		if s.kafka != nil {
+			if err := s.kafka.PublishChannelEvent(fctx, event); err != nil {
+				s.log.WarnContext(fctx, "Kafka 会话事件写入失败",
+					"cid", ch.Cid, "event_type", event.GetType(), "err", err)
+			}
+		}
+		if s.pub == nil {
+			return
+		}
 		recipients, err := s.recipients(fctx, ch, senderUID)
 		if err != nil {
 			s.log.WarnContext(fctx, "fanout 解析接收者失败", "cid", ch.Cid, "err", err)

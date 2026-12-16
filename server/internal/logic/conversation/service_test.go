@@ -212,16 +212,49 @@ func (p *fakePublisher) snapshot() []pubCall {
 	return out
 }
 
+type kafkaUserCall struct {
+	uid   string
+	event *eventv1.Event
+}
+
+type fakeUserProducer struct {
+	mu    sync.Mutex
+	calls []kafkaUserCall
+	err   error
+}
+
+func (p *fakeUserProducer) PublishUserEvent(_ context.Context, uid string, event *eventv1.Event) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls = append(p.calls, kafkaUserCall{uid: uid, event: event})
+	return p.err
+}
+
+func (p *fakeUserProducer) snapshot() []kafkaUserCall {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]kafkaUserCall, len(p.calls))
+	copy(out, p.calls)
+	return out
+}
+
+func (p *fakeUserProducer) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.calls)
+}
+
 type testEnv struct {
 	store *fakeStore
 	pub   *fakePublisher
+	kafka *fakeUserProducer
 	now   atomic.Int64
 	svc   *Service
 }
 
 func newTestEnv(t *testing.T, withPub bool) *testEnv {
 	t.Helper()
-	env := &testEnv{store: newFakeStore(), pub: &fakePublisher{}}
+	env := &testEnv{store: newFakeStore(), pub: &fakePublisher{}, kafka: &fakeUserProducer{}}
 	env.now.Store(testNow.UnixMilli())
 	var pub EventPublisher = env.pub
 	if !withPub {
@@ -230,6 +263,7 @@ func newTestEnv(t *testing.T, withPub bool) *testEnv {
 	svc, err := New(Options{
 		Store:     env.store,
 		Publisher: pub,
+		Kafka:     env.kafka,
 		Logger:    discardLogger(),
 		Clock:     func() time.Time { return time.UnixMilli(env.now.Load()) },
 	})
@@ -508,6 +542,44 @@ func TestSetSettingsTransitionsAndEvents(t *testing.T) {
 	if got := env.pub.snapshot()[3].event; got.GetUserSeq() != 4 || got.GetConversationSettings().GetPinnedAt() != now4 {
 		t.Errorf("再次置顶事件 = %+v", got)
 	}
+	// 每次实际变化也写入 Kafka im.user.events（key=uid），事件与推送一致。
+	waitFor(t, 2*time.Second, "Kafka 四次生产", func() bool { return env.kafka.count() >= 4 })
+	kCalls := env.kafka.snapshot()
+	for i := 0; i < 4; i++ {
+		if kCalls[i].uid != "alice" || kCalls[i].event.GetUserSeq() != uint64(i+1) ||
+			kCalls[i].event.GetType() != eventv1.EventType_EVENT_CONVERSATION_SETTINGS {
+			t.Errorf("Kafka 调用[%d] = %+v", i, kCalls[i])
+		}
+	}
+}
+
+func TestSetSettingsKafkaOnly(t *testing.T) {
+	env := newTestEnv(t, false) // pub=nil，只走 Kafka
+	cid := "s:alice:bob"
+	env.seedSingle(cid, "alice", "bob")
+	if err := env.svc.SetSettings(context.Background(), "alice", &channelv1.SetConvSettingsReq{Cid: cid, Pinned: true, Muted: true}); err != nil {
+		t.Fatalf("SetSettings: %v", err)
+	}
+	waitFor(t, 2*time.Second, "Kafka 用户事件", func() bool { return env.kafka.count() >= 1 })
+	call := env.kafka.snapshot()[0]
+	cs := call.event.GetConversationSettings()
+	if call.uid != "alice" || call.event.GetType() != eventv1.EventType_EVENT_CONVERSATION_SETTINGS ||
+		cs == nil || !cs.GetPinned() || !cs.GetMuted() || cs.GetPinnedAt() != testNow.UnixMilli() {
+		t.Errorf("Kafka 用户事件 = %+v / %+v", call, cs)
+	}
+}
+
+func TestSetSettingsKafkaErrorStillFanout(t *testing.T) {
+	env := newTestEnv(t, true)
+	cid := "s:alice:bob"
+	env.seedSingle(cid, "alice", "bob")
+	env.kafka.err = errors.New("kafka down")
+	if err := env.svc.SetSettings(context.Background(), "alice", &channelv1.SetConvSettingsReq{Cid: cid, Pinned: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 2*time.Second, "Kafka 失败仍 fanout", func() bool {
+		return env.kafka.count() >= 1 && len(env.pub.snapshot()) >= 1
+	})
 }
 
 func TestSetSettingsErrors(t *testing.T) {
@@ -567,12 +639,14 @@ func TestPublishAsyncNilGuardsAndContext(t *testing.T) {
 	cancel()
 	ev := &eventv1.Event{Type: eventv1.EventType_EVENT_CONVERSATION_SETTINGS, Cid: "c"}
 	env.svc.publishAsync(cctx, "alice", ev)
-	waitFor(t, 2*time.Second, "取消 ctx 下仍推送", func() bool { return len(env.pub.snapshot()) == 1 })
+	waitFor(t, 2*time.Second, "取消 ctx 下仍推送", func() bool {
+		return len(env.pub.snapshot()) == 1 && env.kafka.count() == 1
+	})
 	// nil 安全。
 	var nilSvc *Service
 	nilSvc.publishAsync(context.Background(), "alice", ev)
 	env.svc.publishAsync(context.Background(), "alice", nil)
-	if len(env.pub.snapshot()) != 1 {
+	if len(env.pub.snapshot()) != 1 || env.kafka.count() != 1 {
 		t.Error("nil 输入不应推送")
 	}
 }

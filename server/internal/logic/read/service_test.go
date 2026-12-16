@@ -326,11 +326,44 @@ func (p *fakePublisher) count() int {
 	return len(p.calls)
 }
 
+type kafkaUserCall struct {
+	uid   string
+	event *eventv1.Event
+}
+
+type fakeUserProducer struct {
+	mu    sync.Mutex
+	calls []kafkaUserCall
+	err   error
+}
+
+func (p *fakeUserProducer) PublishUserEvent(_ context.Context, uid string, event *eventv1.Event) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls = append(p.calls, kafkaUserCall{uid: uid, event: event})
+	return p.err
+}
+
+func (p *fakeUserProducer) snapshot() []kafkaUserCall {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]kafkaUserCall, len(p.calls))
+	copy(out, p.calls)
+	return out
+}
+
+func (p *fakeUserProducer) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.calls)
+}
+
 type testEnv struct {
 	store   *fakeStore
 	pending *fakePending
 	types   fakeTypes
 	pub     *fakePublisher
+	kafka   *fakeUserProducer
 	svc     *Service
 }
 
@@ -341,15 +374,21 @@ func newTestEnv(t *testing.T, window time.Duration, mutate func(*testEnv)) *test
 		pending: newFakePending(),
 		types:   fakeTypes{readReceipts: true},
 		pub:     &fakePublisher{},
+		kafka:   &fakeUserProducer{},
 	}
 	if mutate != nil {
 		mutate(env)
+	}
+	var pub EventPublisher
+	if env.pub != nil {
+		pub = env.pub
 	}
 	svc, err := New(Options{
 		Store:     env.store,
 		Pending:   env.pending,
 		Types:     env.types,
-		Publisher: env.pub,
+		Publisher: pub,
+		Kafka:     env.kafka,
 		Logger:    discardLogger(),
 		Clock:     func() time.Time { return testNow },
 		Window:    window,
@@ -631,6 +670,12 @@ func TestMarkReadSingleMergeFlushAndEvents(t *testing.T) {
 	pr := pe.GetPeerRead()
 	if pr == nil || pr.Cid != cid || pr.Uid != "alice" || pr.ReadSeq != 5 {
 		t.Errorf("peer.read 载荷 = %+v", pr)
+	}
+	// 同一份 conversation.read 事件写入 Kafka im.user.events（key=uid）。
+	waitFor(t, 2*time.Second, "Kafka 用户事件", func() bool { return env.kafka.count() >= 1 })
+	kc := env.kafka.snapshot()[0]
+	if kc.uid != "alice" || !proto.Equal(kc.event, convEv.event) {
+		t.Errorf("Kafka 用户事件 = uid:%q event:%v, want %v", kc.uid, kc.event, convEv.event)
 	}
 }
 
@@ -1060,9 +1105,37 @@ func TestCloseWaitsInflightAndSkipsNewPublish(t *testing.T) {
 		t.Fatal("Close 未返回")
 	}
 	// 关闭后不发起新的推送（inflight 落库的结果因 closed 被跳过）。
-	if env.pub.count() != 0 {
-		t.Errorf("关闭期间不应发起新推送: %d", env.pub.count())
+	if env.pub.count() != 0 || env.kafka.count() != 0 {
+		t.Errorf("关闭期间不应发起新推送: pub=%d kafka=%d", env.pub.count(), env.kafka.count())
 	}
+}
+
+func TestMarkReadKafkaOnly(t *testing.T) {
+	env := newTestEnv(t, 10*time.Millisecond, func(e *testEnv) { e.pub = nil })
+	cid := "s:alice:bob"
+	env.seedSingle(cid, "alice", "bob", 10, 3)
+	if _, err := env.svc.MarkRead(context.Background(), "alice", &messagev1.MarkReadReq{Cid: cid, Seq: 4}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 2*time.Second, "Kafka 用户事件", func() bool { return env.kafka.count() >= 1 })
+	kc := env.kafka.snapshot()[0]
+	if kc.uid != "alice" || kc.event.GetType() != eventv1.EventType_EVENT_CONVERSATION_READ ||
+		kc.event.GetConversationRead().GetReadSeq() != 4 {
+		t.Errorf("Kafka 事件 = %+v", kc)
+	}
+}
+
+func TestMarkReadKafkaErrorStillFanout(t *testing.T) {
+	env := newTestEnv(t, 10*time.Millisecond, nil)
+	cid := "s:alice:bob"
+	env.seedSingle(cid, "alice", "bob", 10, 3)
+	env.kafka.err = errors.New("kafka down")
+	if _, err := env.svc.MarkRead(context.Background(), "alice", &messagev1.MarkReadReq{Cid: cid, Seq: 5}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 2*time.Second, "Kafka 失败仍 fanout", func() bool {
+		return env.kafka.count() >= 1 && env.pub.count() >= 2
+	})
 }
 
 func TestHandleMarkRead(t *testing.T) {

@@ -28,6 +28,7 @@ import (
 	readpkg "github.com/xiaofeng/im/server/internal/logic/read"
 	"github.com/xiaofeng/im/server/internal/logic/seqgen"
 	syncpkg "github.com/xiaofeng/im/server/internal/logic/sync"
+	kafkastore "github.com/xiaofeng/im/server/internal/store/kafka"
 	"github.com/xiaofeng/im/server/pkg/snowflake"
 	"github.com/xiaofeng/im/server/pkg/snowflake/etcdnode"
 )
@@ -47,6 +48,7 @@ type logicRole struct {
 	redis   redis.UniversalClient
 	pool    *downlink.ClientPool
 	readSvc *readpkg.Service
+	kafka   *kafkastore.Producer
 	watchWG sync.WaitGroup
 	started bool
 	stopped bool
@@ -164,6 +166,24 @@ func (r *logicRole) Start(ctx context.Context) error {
 		return fail(fmt.Errorf("logic: MySQL 不可达: %w", err))
 	}
 
+	// Kafka：会话事件（im.channel.events）与用户事件（im.user.events）的
+	// 异步生产，供 push / webhook / analytics 消费。
+	kafkaProducer, err := kafkastore.NewProducer(kafkastore.Options{
+		Brokers:  conf.Kafka.Brokers,
+		ClientID: conf.Kafka.ClientID,
+		Logger:   log,
+	})
+	if err != nil {
+		return fail(fmt.Errorf("logic: 创建 Kafka 生产者: %w", err))
+	}
+	closers = append(closers, func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer ccancel()
+		if err := kafkaProducer.Close(cctx); err != nil {
+			log.Warn("logic: 关闭 Kafka 生产者失败", "err", err)
+		}
+	})
+
 	// Redis：在线路由查询（fanout 查路由表）。
 	rc := newRedisClient(conf.Redis)
 	closers = append(closers, func() { _ = rc.Close() })
@@ -218,6 +238,7 @@ func (r *logicRole) Start(ctx context.Context) error {
 		Config:    provider,
 		Types:     types,
 		Publisher: publisher,
+		Kafka:     kafkaProducer,
 		Logger:    log,
 	})
 	if err != nil {
@@ -236,6 +257,7 @@ func (r *logicRole) Start(ctx context.Context) error {
 		Pending:   readPending,
 		Types:     types,
 		Publisher: publisher,
+		Kafka:     kafkaProducer,
 		Logger:    log,
 	})
 	if err != nil {
@@ -248,6 +270,7 @@ func (r *logicRole) Start(ctx context.Context) error {
 	convSvc, err := conversationpkg.New(conversationpkg.Options{
 		Store:     convStore,
 		Publisher: publisher,
+		Kafka:     kafkaProducer,
 		Logger:    log,
 	})
 	if err != nil {
@@ -309,6 +332,7 @@ func (r *logicRole) Start(ctx context.Context) error {
 	r.redis = rc
 	r.pool = pool
 	r.readSvc = readSvc
+	r.kafka = kafkaProducer
 	r.started = true
 
 	go func() {
@@ -355,6 +379,13 @@ func (r *logicRole) Stop(ctx context.Context) error {
 	if r.readSvc != nil {
 		cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
 		if err := r.readSvc.Close(cctx); err != nil {
+			errs = append(errs, err)
+		}
+		ccancel()
+	}
+	if r.kafka != nil {
+		cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := r.kafka.Close(cctx); err != nil {
 			errs = append(errs, err)
 		}
 		ccancel()

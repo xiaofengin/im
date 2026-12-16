@@ -65,6 +65,12 @@ type EventPublisher interface {
 	PublishEvent(ctx context.Context, recipients []string, event *eventv1.Event) error
 }
 
+// UserEventProducer 把用户事件写入 Kafka im.user.events（*kafka.Producer 满足）。
+// 可为 nil：只写库不写 Kafka（单元测试或暂未装配时）。
+type UserEventProducer interface {
+	PublishUserEvent(ctx context.Context, uid string, event *eventv1.Event) error
+}
+
 // Options 是 New 的参数。Store、Pending、Types 必填。
 type Options struct {
 	Store   Store
@@ -72,6 +78,8 @@ type Options struct {
 	Types   TypeProvider
 	// Publisher 是异步在线投递（fanout），可为 nil。
 	Publisher EventPublisher
+	// Kafka 是异步 Kafka 生产（im.user.events），可为 nil。
+	Kafka UserEventProducer
 	// Logger 可为 nil。
 	Logger *slog.Logger
 	// Clock 注入时钟，仅供测试；默认 time.Now。
@@ -91,6 +99,7 @@ type Service struct {
 	pending PendingStore
 	types   TypeProvider
 	pub     EventPublisher
+	kafka   UserEventProducer
 	log     *slog.Logger
 	clock   func() time.Time
 	window  time.Duration
@@ -129,6 +138,7 @@ func New(opts Options) (*Service, error) {
 		pending: opts.Pending,
 		types:   opts.Types,
 		pub:     opts.Publisher,
+		kafka:   opts.Kafka,
 		log:     log,
 		clock:   clock,
 		window:  window,
@@ -325,13 +335,18 @@ func (s *Service) flushPending(ctx context.Context, uid, cid string) error {
 	return nil
 }
 
-// publishAsync 在后台把 conversation.read 推给本人所有在线设备，并（单聊且
-// 开启已读回执时）把 peer.read 推给对方在线设备。不阻塞落库流程。
+// publishAsync 在后台把 conversation.read 写入 Kafka（im.user.events）、推给
+// 本人所有在线设备，并（单聊且开启已读回执时）把 peer.read 推给对方在线设备。
+// 不阻塞落库流程。
 func (s *Service) publishAsync(ctx context.Context, uid, cid string, res *MarkReadResult) {
-	if s == nil || s.pub == nil || res == nil || !res.Applied || res.Event == nil {
+	if s == nil || res == nil || !res.Applied || res.Event == nil || (s.pub == nil && s.kafka == nil) {
 		return
 	}
-	peerUID, peerEvent := s.buildPeerRead(cid, uid, res)
+	var peerUID string
+	var peerEvent *eventv1.Event
+	if s.pub != nil {
+		peerUID, peerEvent = s.buildPeerRead(cid, uid, res)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -349,6 +364,15 @@ func (s *Service) publishAsync(ctx context.Context, uid, cid string, res *MarkRe
 		defer s.inflightWG.Done()
 		pctx, cancel := context.WithTimeout(base, publishTimeout)
 		defer cancel()
+		if s.kafka != nil {
+			if err := s.kafka.PublishUserEvent(pctx, uid, res.Event); err != nil {
+				s.log.WarnContext(pctx, "Kafka 用户事件写入失败",
+					"uid", uid, "cid", cid, "event_type", res.Event.GetType(), "err", err)
+			}
+		}
+		if s.pub == nil {
+			return
+		}
 		_ = s.pub.PublishEvent(pctx, []string{uid}, res.Event)
 		if peerEvent != nil {
 			_ = s.pub.PublishEvent(pctx, []string{peerUID}, peerEvent)
