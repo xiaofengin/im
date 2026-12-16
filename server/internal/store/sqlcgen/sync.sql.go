@@ -314,23 +314,37 @@ SELECT uc.cid, uc.conv_type, uc.peer_uid, uc.joined_seq, uc.left_seq, uc.clear_s
        uc.created_at, uc.updated_at,
        c.type, c.name, c.avatar, c.notice, c.extra, c.owner_uid, c.member_count,
        c.mute_all, c.invite_mode, c.status, c.max_seq, c.min_seq, c.msg_count,
-       c.last_msg_seq, c.last_msg_at, c.updated_at AS channel_updated_at
+       c.last_msg_seq, c.last_msg_at, c.updated_at AS channel_updated_at,
+       c.created_at AS channel_created_at
 FROM user_conversations uc
 JOIN channels c ON c.cid = uc.cid
 WHERE uc.uid = ?
   AND uc.left_seq = 0
   AND (uc.updated_at > ? OR c.updated_at > ?)
-  AND uc.cid > ?
-ORDER BY uc.cid
+  AND (
+    ? = 0
+    OR uc.pinned < ?
+    OR (uc.pinned = ? AND uc.pinned_at < ?)
+    OR (uc.pinned = ? AND uc.pinned_at = ?
+        AND GREATEST(c.last_msg_at, c.created_at) < ?)
+    OR (uc.pinned = ? AND uc.pinned_at = ?
+        AND GREATEST(c.last_msg_at, c.created_at) = ?
+        AND uc.cid < ?)
+  )
+ORDER BY uc.pinned DESC, uc.pinned_at DESC, GREATEST(c.last_msg_at, c.created_at) DESC, uc.cid DESC
 LIMIT ?
 `
 
 type ListUserConversationsSinceParams struct {
-	Uid         string
-	UpdatedAt   int64
-	UpdatedAt_2 int64
-	Cid         string
-	Limit       int32
+	Uid            string
+	UpdatedAt      int64
+	UpdatedAt_2    int64
+	HasCursor      interface{}
+	CursorPinned   int8
+	CursorPinnedAt int64
+	CursorSortAt   int64
+	CursorCid      string
+	Limit          int32
 }
 
 type ListUserConversationsSinceRow struct {
@@ -363,15 +377,30 @@ type ListUserConversationsSinceRow struct {
 	LastMsgSeq       uint64
 	LastMsgAt        int64
 	ChannelUpdatedAt int64
+	ChannelCreatedAt int64
 }
 
 // 会话增量同步（302）：since_ts 已由上层回看 5 分钟，且整轮分页保持不变。
+// 列表排序：置顶在前（pinned DESC），置顶内部按置顶时间倒序（pinned_at DESC），
+// 其余按最后活跃时间倒序：GREATEST(last_msg_at, channel.created_at)，
+// 空会话 last_msg_at=0 时退化为按创建时间排序；最后用 cid 倒序保证分页稳定。
+// 游标为四元组 (pinned, pinned_at, sort_at, cid)；has_cursor=0 表示第一页。
 func (q *Queries) ListUserConversationsSince(ctx context.Context, arg ListUserConversationsSinceParams) ([]ListUserConversationsSinceRow, error) {
 	rows, err := q.db.QueryContext(ctx, listUserConversationsSince,
 		arg.Uid,
 		arg.UpdatedAt,
 		arg.UpdatedAt_2,
-		arg.Cid,
+		arg.HasCursor,
+		arg.CursorPinned,
+		arg.CursorPinned,
+		arg.CursorPinnedAt,
+		arg.CursorPinned,
+		arg.CursorPinnedAt,
+		arg.CursorSortAt,
+		arg.CursorPinned,
+		arg.CursorPinnedAt,
+		arg.CursorSortAt,
+		arg.CursorCid,
 		arg.Limit,
 	)
 	if err != nil {
@@ -411,6 +440,7 @@ func (q *Queries) ListUserConversationsSince(ctx context.Context, arg ListUserCo
 			&i.LastMsgSeq,
 			&i.LastMsgAt,
 			&i.ChannelUpdatedAt,
+			&i.ChannelCreatedAt,
 		); err != nil {
 			return nil, err
 		}

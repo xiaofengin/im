@@ -85,19 +85,33 @@ WHERE uid = ? AND cid = ?;
 
 -- name: ListUserConversationsSince :many
 -- 会话增量同步（302）：since_ts 已由上层回看 5 分钟，且整轮分页保持不变。
+-- 列表排序：置顶在前（pinned DESC），置顶内部按置顶时间倒序（pinned_at DESC），
+-- 其余按最后活跃时间倒序：GREATEST(last_msg_at, channel.created_at)，
+-- 空会话 last_msg_at=0 时退化为按创建时间排序；最后用 cid 倒序保证分页稳定。
+-- 游标为四元组 (pinned, pinned_at, sort_at, cid)；has_cursor=0 表示第一页。
 SELECT uc.cid, uc.conv_type, uc.peer_uid, uc.joined_seq, uc.left_seq, uc.clear_seq,
        uc.read_seq, uc.read_msg_index, uc.pinned, uc.pinned_at, uc.muted,
        uc.created_at, uc.updated_at,
        c.type, c.name, c.avatar, c.notice, c.extra, c.owner_uid, c.member_count,
        c.mute_all, c.invite_mode, c.status, c.max_seq, c.min_seq, c.msg_count,
-       c.last_msg_seq, c.last_msg_at, c.updated_at AS channel_updated_at
+       c.last_msg_seq, c.last_msg_at, c.updated_at AS channel_updated_at,
+       c.created_at AS channel_created_at
 FROM user_conversations uc
 JOIN channels c ON c.cid = uc.cid
 WHERE uc.uid = ?
   AND uc.left_seq = 0
   AND (uc.updated_at > ? OR c.updated_at > ?)
-  AND uc.cid > ?
-ORDER BY uc.cid
+  AND (
+    sqlc.arg(has_cursor) = 0
+    OR uc.pinned < sqlc.arg(cursor_pinned)
+    OR (uc.pinned = sqlc.arg(cursor_pinned) AND uc.pinned_at < sqlc.arg(cursor_pinned_at))
+    OR (uc.pinned = sqlc.arg(cursor_pinned) AND uc.pinned_at = sqlc.arg(cursor_pinned_at)
+        AND GREATEST(c.last_msg_at, c.created_at) < sqlc.arg(cursor_sort_at))
+    OR (uc.pinned = sqlc.arg(cursor_pinned) AND uc.pinned_at = sqlc.arg(cursor_pinned_at)
+        AND GREATEST(c.last_msg_at, c.created_at) = sqlc.arg(cursor_sort_at)
+        AND uc.cid < sqlc.arg(cursor_cid))
+  )
+ORDER BY uc.pinned DESC, uc.pinned_at DESC, GREATEST(c.last_msg_at, c.created_at) DESC, uc.cid DESC
 LIMIT ?;
 
 -- name: CountConversationReaders :one

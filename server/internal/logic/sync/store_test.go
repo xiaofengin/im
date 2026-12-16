@@ -110,7 +110,7 @@ var scriptedCols = map[string]int{
 	"get_channel":         20,
 	"get_user_conv":       14,
 	"list_channel_events": 6,
-	"list_convs":          29,
+	"list_convs":          30,
 	"get_message":         13,
 	"peer_read":           1,
 	"get_member":          7,
@@ -260,19 +260,38 @@ func TestMySQLStoreSuccessPaths(t *testing.T) {
 		int64(3), int64(2), int64(1), int64(111), int64(1), int64(100), int64(200),
 		int64(1), "name", "avatar", "notice", "extra", "owner", int64(2),
 		int64(0), int64(1), int64(1), int64(10), int64(1), int64(5),
-		int64(10), int64(555), int64(300),
+		int64(10), int64(555), int64(300), int64(400),
 	})
-	rows, err := store.ListConversations(ctx, "alice", -1, "", 10)
+	rows, err := store.ListConversations(ctx, "alice", -1, nil, 10)
 	if err != nil || len(rows) != 1 || rows[0].Cid != "s:alice:bob" || rows[0].PeerUid != "bob" ||
 		rows[0].ReadSeq != 3 || rows[0].Extra.String != "extra" || rows[0].LastMsgSeq != 10 ||
-		rows[0].ChannelUpdatedAt != 300 {
+		rows[0].ChannelUpdatedAt != 300 || rows[0].ChannelCreatedAt != 400 {
 		t.Errorf("ListConversations = %+v, %v", rows, err)
 	}
-	// 确认参数绑定：threshold 同时用于两个时间比较，cursor/limit 正确。
+	// 第一页：HasCursor=0，threshold 同时用于两个时间比较，limit 正确。
 	args := fake.args["list_convs"][0]
-	if len(args) != 5 || args[0] != "alice" || args[1] != int64(-1) || args[2] != int64(-1) ||
-		args[3] != "" || args[4] != int64(10) {
-		t.Errorf("ListConversations 参数 = %v", args)
+	if len(args) != 15 || args[0] != "alice" || args[1] != int64(-1) || args[2] != int64(-1) ||
+		args[3] != int64(0) || args[13] != "" || args[14] != int64(10) {
+		t.Errorf("ListConversations 首页参数 = %v", args)
+	}
+	// 带游标：HasCursor=1，四元组各位置绑定正确。
+	cur := &ConvCursor{Pinned: 1, PinnedAt: 111, SortAt: 555, Cid: "s:alice:bob"}
+	if _, err := store.ListConversations(ctx, "alice", 500, cur, 20); err != nil {
+		t.Fatalf("ListConversations cursor: %v", err)
+	}
+	args = fake.args["list_convs"][1]
+	wantArgs := []driver.Value{
+		"alice", int64(500), int64(500), int64(1),
+		int64(1), int64(1), int64(111), int64(1), int64(111), int64(555),
+		int64(1), int64(111), int64(555), "s:alice:bob", int64(20),
+	}
+	if len(args) != len(wantArgs) {
+		t.Fatalf("ListConversations 游标参数长度 = %d, want %d", len(args), len(wantArgs))
+	}
+	for i := range wantArgs {
+		if args[i] != wantArgs[i] {
+			t.Errorf("ListConversations 游标参数[%d] = %v, want %v", i, args[i], wantArgs[i])
+		}
 	}
 
 	fake.setRows("get_message", []driver.Value{
@@ -310,7 +329,7 @@ func TestMySQLStoreSuccessPaths(t *testing.T) {
 	if got, err := store.ListChannelEvents(ctx, "c", 1, 2, -1); err != nil || got != nil {
 		t.Errorf("limit<=0 ListChannelEvents = %v, %v", got, err)
 	}
-	if got, err := store.ListConversations(ctx, "u1", 0, "", 0); err != nil || got != nil {
+	if got, err := store.ListConversations(ctx, "u1", 0, nil, 0); err != nil || got != nil {
 		t.Errorf("limit<=0 ListConversations = %v, %v", got, err)
 	}
 }
@@ -348,7 +367,7 @@ func TestMySQLStoreNoRowsAndErrors(t *testing.T) {
 	if v, err := store.ListChannelEvents(ctx, "c", 1, 2, 10); err != nil || len(v) != 0 {
 		t.Errorf("ListChannelEvents 无行 = %+v, %v", v, err)
 	}
-	if v, err := store.ListConversations(ctx, "u", -1, "", 10); err != nil || len(v) != 0 {
+	if v, err := store.ListConversations(ctx, "u", -1, nil, 10); err != nil || len(v) != 0 {
 		t.Errorf("ListConversations 无行 = %+v, %v", v, err)
 	}
 
@@ -363,7 +382,7 @@ func TestMySQLStoreNoRowsAndErrors(t *testing.T) {
 		{"get_channel", func() error { _, err := store.Channel(ctx, "c"); return err }},
 		{"get_user_conv", func() error { _, err := store.UserConversation(ctx, "u", "c"); return err }},
 		{"list_channel_events", func() error { _, err := store.ListChannelEvents(ctx, "c", 1, 2, 10); return err }},
-		{"list_convs", func() error { _, err := store.ListConversations(ctx, "u", -1, "", 10); return err }},
+		{"list_convs", func() error { _, err := store.ListConversations(ctx, "u", -1, nil, 10); return err }},
 		{"get_message", func() error { _, err := store.MessageBySeq(ctx, "c", 1); return err }},
 		{"peer_read", func() error { _, err := store.PeerReadSeq(ctx, "u", "c"); return err }},
 		{"get_member", func() error { _, err := store.ChannelMember(ctx, "c", "u"); return err }},

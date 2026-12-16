@@ -24,9 +24,11 @@ type Store interface {
 	// ListChannelEvents 查询 [fromSeq, toSeq] 区间的会话事件，按 seq 升序，最多 limit 条。
 	ListChannelEvents(ctx context.Context, cid string, fromSeq, toSeq uint64, limit int) ([]sqlcgen.ChannelEvent, error)
 
-	// ListConversations 增量查询用户有变化的会话（left_seq = 0、cid > cursor、
-	// uc.updated_at > threshold 或 channel.updated_at > threshold），按 cid 升序，最多 limit 条。
-	ListConversations(ctx context.Context, uid string, threshold int64, cursor string, limit int) ([]sqlcgen.ListUserConversationsSinceRow, error)
+	// ListConversations 增量查询用户有变化的会话（left_seq = 0、
+	// uc.updated_at > threshold 或 channel.updated_at > threshold），按会话列表
+	// 排序（置顶 DESC → pinned_at DESC → 最后活跃时间 DESC → cid DESC）返回，
+	// 最多 limit 条。cursor 为 nil 表示第一页，否则只返回排在 cursor 之后的会话。
+	ListConversations(ctx context.Context, uid string, threshold int64, cursor *ConvCursor, limit int) ([]sqlcgen.ListUserConversationsSinceRow, error)
 	// MessageBySeq 按 seq 查询消息当前状态；不存在返回 (nil, nil)。
 	MessageBySeq(ctx context.Context, cid string, seq uint64) (*sqlcgen.Message, error)
 	// PeerReadSeq 查询某用户在某会话的 read_seq；没有行时返回 0。
@@ -120,18 +122,26 @@ func (s *MySQLStore) ListChannelEvents(ctx context.Context, cid string, fromSeq,
 	return rows, nil
 }
 
-func (s *MySQLStore) ListConversations(ctx context.Context, uid string, threshold int64, cursor string, limit int) ([]sqlcgen.ListUserConversationsSinceRow, error) {
+func (s *MySQLStore) ListConversations(ctx context.Context, uid string, threshold int64, cursor *ConvCursor, limit int) ([]sqlcgen.ListUserConversationsSinceRow, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 	q := sqlcgen.New(s.db)
-	rows, err := q.ListUserConversationsSince(ctx, sqlcgen.ListUserConversationsSinceParams{
+	params := sqlcgen.ListUserConversationsSinceParams{
 		Uid:         uid,
 		UpdatedAt:   threshold,
 		UpdatedAt_2: threshold,
-		Cid:         cursor,
+		HasCursor:   int64(0),
 		Limit:       int32(limit),
-	})
+	}
+	if cursor != nil {
+		params.HasCursor = int64(1)
+		params.CursorPinned = cursor.Pinned
+		params.CursorPinnedAt = cursor.PinnedAt
+		params.CursorSortAt = cursor.SortAt
+		params.CursorCid = cursor.Cid
+	}
+	rows, err := q.ListUserConversationsSince(ctx, params)
 	if err != nil {
 		return nil, fmt.Errorf("sync: 查询用户会话增量(%s): %w", uid, err)
 	}

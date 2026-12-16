@@ -283,14 +283,24 @@ SELECT ... FROM user_conversations uc
  WHERE uc.uid = ?
    AND uc.left_seq = 0                            -- 已退出的会话不再返回
    AND (uc.updated_at > ? OR c.updated_at > ?)    -- since_ts - 5 分钟
- ORDER BY uc.cid LIMIT ?;                          -- 用 cid 做游标
+   AND (游标为空 OR (uc.pinned, uc.pinned_at,
+                     GREATEST(c.last_msg_at, c.created_at), uc.cid) < 游标四元组)
+ ORDER BY uc.pinned DESC, uc.pinned_at DESC,
+          GREATEST(c.last_msg_at, c.created_at) DESC, uc.cid DESC
+ LIMIT ?;
 ```
+
+列表顺序：置顶在前（`pinned DESC`），置顶内部按置顶时间倒序（`pinned_at DESC`），
+其余按最后活跃时间倒序（`GREATEST(last_msg_at, channel.created_at)`，空会话
+`last_msg_at=0` 时退化为按创建时间），最后用 `cid DESC` 保证唯一定序。
+分页游标是排序键四元组 `(pinned, pinned_at, 活跃时间, cid)` 的
+Base64URL(JSON) 编码，对客户端不透明，客户端原样回传即可。
 
 新消息只更新 `channels` 一行，不更新每个成员的 `user_conversations`，所以群消息没有写放大。代价是每次增量同步都扫描该用户的全部会话（按 uid 索引），会话数在几千以内没有问题。
 
 已退出的会话（`left_seq > 0`）**不**在增量同步中返回。退出这个事实只通过用户事件 `conversation.left`（204）通知客户端；客户端的 `synced_seq` 和本地历史保留不动，只是不再出现在会话列表。
 
-**`sync_ts` 的取值**：必须在开始分页**之前**取服务端当前时间，并在整轮分页中保持不变。如果每页各取一次时间，页与页之间被更新的会话可能永远同步不到。另外跨页期间 `cid` 小于当前游标的会话如果有更新，本轮会漏掉，由下次增量（再回看 5 分钟）补齐。
+**`sync_ts` 的取值**：必须在开始分页**之前**取服务端当前时间，并在整轮分页中保持不变。如果每页各取一次时间，页与页之间被更新的会话可能永远同步不到。另外跨页期间排序键排在当前游标之后的会话如果有更新（位置移动到游标之前或之后），本轮可能漏掉，由下次增量（再回看 5 分钟）补齐。
 
 ### 2.4 消息
 

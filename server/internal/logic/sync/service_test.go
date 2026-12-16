@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"math"
 	"sort"
@@ -50,7 +51,7 @@ type fakeStore struct {
 	failMember        error
 
 	lastConvThreshold int64
-	lastConvCursor    string
+	lastConvCursor    *ConvCursor
 	lastConvLimit     int
 }
 
@@ -133,27 +134,77 @@ func (f *fakeStore) ListChannelEvents(_ context.Context, cid string, from, to ui
 	return out, nil
 }
 
-func (f *fakeStore) ListConversations(_ context.Context, _ string, threshold int64, cursor string, limit int) ([]sqlcgen.ListUserConversationsSinceRow, error) {
+func convPinnedFlag(r *sqlcgen.ListUserConversationsSinceRow) int8 {
+	if r.Pinned != 0 {
+		return 1
+	}
+	return 0
+}
+
+func convRowSortAt(r *sqlcgen.ListUserConversationsSinceRow) int64 {
+	if r.LastMsgAt > r.ChannelCreatedAt {
+		return r.LastMsgAt
+	}
+	return r.ChannelCreatedAt
+}
+
+// convRowBeforeCursor 判断行是否按列表顺序严格排在 cursor 之后（即排序键更小）。
+func convRowAfterCursor(r *sqlcgen.ListUserConversationsSinceRow, c *ConvCursor) bool {
+	rp := convPinnedFlag(r)
+	if rp != c.Pinned {
+		return rp < c.Pinned
+	}
+	if r.PinnedAt != c.PinnedAt {
+		return r.PinnedAt < c.PinnedAt
+	}
+	if sa := convRowSortAt(r); sa != c.SortAt {
+		return sa < c.SortAt
+	}
+	return r.Cid < c.Cid
+}
+
+func convRowLess(a, b *sqlcgen.ListUserConversationsSinceRow) bool {
+	ap, bp := convPinnedFlag(a), convPinnedFlag(b)
+	if ap != bp {
+		return ap > bp
+	}
+	if a.PinnedAt != b.PinnedAt {
+		return a.PinnedAt > b.PinnedAt
+	}
+	sa, sb := convRowSortAt(a), convRowSortAt(b)
+	if sa != sb {
+		return sa > sb
+	}
+	return a.Cid > b.Cid
+}
+
+func (f *fakeStore) ListConversations(_ context.Context, _ string, threshold int64, cursor *ConvCursor, limit int) ([]sqlcgen.ListUserConversationsSinceRow, error) {
 	f.lastConvThreshold = threshold
-	f.lastConvCursor = cursor
 	f.lastConvLimit = limit
+	if cursor != nil {
+		cp := *cursor
+		f.lastConvCursor = &cp
+	} else {
+		f.lastConvCursor = nil
+	}
 	if f.failConvs != nil {
 		return nil, f.failConvs
 	}
 	var out []sqlcgen.ListUserConversationsSinceRow
-	for _, r := range f.convRows {
+	for i := range f.convRows {
+		r := &f.convRows[i]
 		if r.LeftSeq != 0 {
 			continue
 		}
-		if r.Cid <= cursor {
+		if cursor != nil && !convRowAfterCursor(r, cursor) {
 			continue
 		}
 		if !(r.UpdatedAt > threshold || r.ChannelUpdatedAt > threshold) {
 			continue
 		}
-		out = append(out, r)
+		out = append(out, *r)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Cid < out[j].Cid })
+	sort.Slice(out, func(i, j int) bool { return convRowLess(&out[i], &out[j]) })
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}
@@ -669,10 +720,10 @@ func TestSyncConversationsSummaryFields(t *testing.T) {
 		t.Fatalf("会话数 = %d, want 3（不含已退出）", len(resp.Conversations))
 	}
 
-	// 排序按 cid：g:100 < s:alice:bob < s:alice:carol。
-	group, single, carol := resp.Conversations[0], resp.Conversations[1], resp.Conversations[2]
-	if group.Cid != "g:100" || single.Cid != "s:alice:bob" || carol.Cid != "s:alice:carol" {
-		t.Fatalf("排序错误: %s, %s, %s", group.Cid, single.Cid, carol.Cid)
+	// 排序：置顶单聊（pinned）在前，其后按最后消息时间倒序（g:100 400 > carol 0）。
+	single, group, carol := resp.Conversations[0], resp.Conversations[1], resp.Conversations[2]
+	if single.Cid != "s:alice:bob" || group.Cid != "g:100" || carol.Cid != "s:alice:carol" {
+		t.Fatalf("排序错误: %s, %s, %s", single.Cid, group.Cid, carol.Cid)
 	}
 
 	// 单聊摘要全部字段。
@@ -731,36 +782,85 @@ func TestSyncConversationsSummaryFields(t *testing.T) {
 
 func TestSyncConversationsPaginationAndLookback(t *testing.T) {
 	fs := newFakeStore()
-	for _, cid := range []string{"s:a:1", "s:a:2", "s:a:3"} {
-		fs.convRows = append(fs.convRows, sqlcgen.ListUserConversationsSinceRow{
-			Cid: cid, ConvType: 1, JoinedSeq: 1, UpdatedAt: 10, Type: 1,
-			MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, MaxSeq: 1,
-			ChannelUpdatedAt: 20,
-		})
+	// 置顶两条（按 pinned_at 倒序）：s:a:4 (600) → s:a:3 (500)；
+	// 非置顶按最后消息时间：s:a:1 (300) → s:a:2 (100)。
+	base := sqlcgen.ListUserConversationsSinceRow{
+		ConvType: 1, JoinedSeq: 1, UpdatedAt: 10, Type: 1,
+		MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, MaxSeq: 1,
+		ChannelUpdatedAt: 20,
 	}
+	add := func(cid string, pinned int8, pinnedAt, lastMsgAt int64) {
+		r := base
+		r.Cid, r.Pinned, r.PinnedAt, r.LastMsgAt = cid, pinned, pinnedAt, lastMsgAt
+		fs.convRows = append(fs.convRows, r)
+	}
+	add("s:a:1", 0, 0, 300)
+	add("s:a:2", 0, 0, 100)
+	add("s:a:3", 1, 500, 50)
+	add("s:a:4", 1, 600, 10)
+
 	svc := newTestService(t, fs)
 	ctx := context.Background()
 
-	// limit=2：第一页 2 条 + next_cursor 指向最后一条 cid。
+	// 第一页 limit=2：s:a:4, s:a:3；next_cursor 编码 s:a:3 的排序键。
 	r1, err := svc.SyncConversations(ctx, "alice", &syncv1.SyncConversationsReq{Limit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r1.Conversations) != 2 || r1.NextCursor != "s:a:2" {
+	if len(r1.Conversations) != 2 || r1.Conversations[0].Cid != "s:a:4" || r1.Conversations[1].Cid != "s:a:3" {
 		t.Fatalf("第一页 = %+v", r1)
+	}
+	if r1.NextCursor == "" {
+		t.Fatal("第一页应有 next_cursor")
 	}
 	if fs.lastConvLimit != 3 {
 		t.Errorf("查询 limit = %d, want 3（limit+1 判 has_more）", fs.lastConvLimit)
 	}
+	if fs.lastConvCursor != nil {
+		t.Errorf("第一页不应传游标: %+v", fs.lastConvCursor)
+	}
+	cur, err := decodeConvCursor(r1.NextCursor)
+	if err != nil {
+		t.Fatalf("解析 next_cursor: %v", err)
+	}
+	wantCur := ConvCursor{Pinned: 1, PinnedAt: 500, SortAt: 50, Cid: "s:a:3"}
+	if cur != wantCur {
+		t.Errorf("next_cursor 解码 = %+v, want %+v", cur, wantCur)
+	}
+
+	// 第二页：带上游标，返回 s:a:1, s:a:2。
 	r2, err := svc.SyncConversations(ctx, "alice", &syncv1.SyncConversationsReq{Cursor: r1.NextCursor, Limit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r2.Conversations) != 1 || r2.Conversations[0].Cid != "s:a:3" || r2.NextCursor != "" {
+	if len(r2.Conversations) != 2 || r2.Conversations[0].Cid != "s:a:1" || r2.Conversations[1].Cid != "s:a:2" {
 		t.Fatalf("第二页 = %+v", r2)
 	}
-	if fs.lastConvCursor != "s:a:2" {
-		t.Errorf("游标 = %q, want s:a:2", fs.lastConvCursor)
+	if r2.NextCursor != "" {
+		t.Errorf("最后一页 NextCursor = %q", r2.NextCursor)
+	}
+	if fs.lastConvCursor == nil || *fs.lastConvCursor != wantCur {
+		t.Errorf("第二页游标 = %+v, want %+v", fs.lastConvCursor, wantCur)
+	}
+
+	// 空会话（last_msg_at=0）按频道创建时间倒序；相同时间按 cid 倒序。
+	fs.convRows = []sqlcgen.ListUserConversationsSinceRow{
+		{Cid: "s:empty:old", ConvType: 1, JoinedSeq: 1, UpdatedAt: 10, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 20, ChannelCreatedAt: 100},
+		{Cid: "s:empty:new", ConvType: 1, JoinedSeq: 1, UpdatedAt: 10, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 20, ChannelCreatedAt: 200},
+		{Cid: "s:tie:a", ConvType: 1, JoinedSeq: 1, UpdatedAt: 10, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 20, LastMsgAt: 50, ChannelCreatedAt: 10},
+		{Cid: "s:tie:b", ConvType: 1, JoinedSeq: 1, UpdatedAt: 10, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 20, LastMsgAt: 50, ChannelCreatedAt: 10},
+	}
+	emptyResp, err := svc.SyncConversations(ctx, "alice", &syncv1.SyncConversationsReq{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotCids := make([]string, len(emptyResp.Conversations))
+	for i, c := range emptyResp.Conversations {
+		gotCids[i] = c.Cid
+	}
+	wantCids := []string{"s:empty:new", "s:empty:old", "s:tie:b", "s:tie:a"}
+	if strings.Join(gotCids, ",") != strings.Join(wantCids, ",") {
+		t.Errorf("排序 = %v, want %v", gotCids, wantCids)
 	}
 
 	// limit 钳制到 200。
@@ -781,12 +881,12 @@ func TestSyncConversationsPaginationAndLookback(t *testing.T) {
 		t.Errorf("钳制 limit 响应条数 = %d next=%q, want 200 + cursor", len(big.Conversations), big.NextCursor)
 	}
 
-	// since_ts 回看 5 分钟：threshold = since - 300000，严格大于。
+	// since_ts 回看 5 分钟：threshold = since - 300000，严格大于；返回仍按活跃时间倒序。
 	fs.convRows = []sqlcgen.ListUserConversationsSinceRow{
-		{Cid: "s:exact", ConvType: 1, JoinedSeq: 1, UpdatedAt: 700_000, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 700_000},
-		{Cid: "s:uc-new", ConvType: 1, JoinedSeq: 1, UpdatedAt: 700_001, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 0},
-		{Cid: "s:ch-new", ConvType: 1, JoinedSeq: 1, UpdatedAt: 0, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 700_001},
-		{Cid: "s:old", ConvType: 1, JoinedSeq: 1, UpdatedAt: 699_999, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 699_999},
+		{Cid: "s:exact", ConvType: 1, JoinedSeq: 1, UpdatedAt: 700_000, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 700_000, LastMsgAt: 700_000},
+		{Cid: "s:uc-new", ConvType: 1, JoinedSeq: 1, UpdatedAt: 700_001, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 0, LastMsgAt: 700_001},
+		{Cid: "s:ch-new", ConvType: 1, JoinedSeq: 1, UpdatedAt: 0, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 700_001, LastMsgAt: 700_002},
+		{Cid: "s:old", ConvType: 1, JoinedSeq: 1, UpdatedAt: 699_999, Type: 1, MemberCount: 2, InviteMode: 1, Status: 1, MinSeq: 1, ChannelUpdatedAt: 699_999, LastMsgAt: 699_999},
 	}
 	inc, err := svc.SyncConversations(ctx, "alice", &syncv1.SyncConversationsReq{SinceTs: 1_000_000})
 	if err != nil {
@@ -822,6 +922,13 @@ func TestSyncConversationsErrorsAndHandler(t *testing.T) {
 	var nilSvc *Service
 	if _, err := nilSvc.SyncConversations(ctx, "alice", &syncv1.SyncConversationsReq{}); !errs.IsCode(err, commonv1.Code_CODE_INTERNAL_ERROR) {
 		t.Errorf("nil Service err = %v", err)
+	}
+
+	// 非法游标：参数错误且不查询存储。
+	for _, bad := range []string{"!!!not-base64", "bm90LWpzb24", encodeConvCursor(ConvCursor{Pinned: 0, PinnedAt: 1, SortAt: 2, Cid: ""})} {
+		if _, err := svc.SyncConversations(ctx, "alice", &syncv1.SyncConversationsReq{Cursor: bad}); !errs.IsCode(err, commonv1.Code_CODE_INVALID_PARAM) {
+			t.Errorf("非法游标 %q err = %v", bad, err)
+		}
 	}
 
 	// 各种依赖错误。
@@ -917,5 +1024,34 @@ func TestConstructorsAndHelpers(t *testing.T) {
 	}
 	if ev := messageFromDB(&sqlcgen.Message{Cid: "c", Seq: 1, Content: sql.NullString{}}); ev.Content != nil {
 		t.Error("空 content 应为 nil")
+	}
+	// 游标编码/解码与排序键辅助。
+	cur := ConvCursor{Pinned: 1, PinnedAt: 111, SortAt: 222, Cid: "g:1"}
+	enc := encodeConvCursor(cur)
+	got, err := decodeConvCursor(enc)
+	if err != nil || got != cur {
+		t.Errorf("游标 round-trip = %+v, %v", got, err)
+	}
+	if _, err := decodeConvCursor("!!!"); err == nil {
+		t.Error("非法 base64 应报错")
+	}
+	if _, err := decodeConvCursor(base64.RawURLEncoding.EncodeToString([]byte("{"))); err == nil {
+		t.Error("非法 JSON 应报错")
+	}
+	if _, err := decodeConvCursor(encodeConvCursor(ConvCursor{Cid: ""})); err == nil {
+		t.Error("缺少 cid 应报错")
+	}
+	if _, err := decodeConvCursor(encodeConvCursor(ConvCursor{Pinned: 2, Cid: "c"})); err == nil {
+		t.Error("非法 pinned 应报错")
+	}
+	if got := sortAtForRow(&sqlcgen.ListUserConversationsSinceRow{LastMsgAt: 0, ChannelCreatedAt: 50}); got != 50 {
+		t.Errorf("空会话 sortAt = %d, want 50", got)
+	}
+	if got := sortAtForRow(&sqlcgen.ListUserConversationsSinceRow{LastMsgAt: 80, ChannelCreatedAt: 50}); got != 80 {
+		t.Errorf("有消息 sortAt = %d, want 80", got)
+	}
+	row := &sqlcgen.ListUserConversationsSinceRow{Cid: "g:1", Pinned: 2, PinnedAt: 9, LastMsgAt: 7}
+	if c := convCursorFromRow(row); c != (ConvCursor{Pinned: 1, PinnedAt: 9, SortAt: 7, Cid: "g:1"}) {
+		t.Errorf("convCursorFromRow = %+v", c)
 	}
 }

@@ -2,7 +2,7 @@
 //
 //	SYNC_USER_EVENTS (300)    按 user_seq 拉取用户事件
 //	SYNC_CHANNEL_EVENTS (301) 按 channel_seq 拉取会话事件（成员可见区间）
-//	SYNC_CONVERSATIONS (302)  增量拉取会话摘要（cid 游标分页）
+//	SYNC_CONVERSATIONS (302)  增量拉取会话摘要（置顶 → 最后消息时间排序分页）
 //
 // # 分页与游标
 //
@@ -27,8 +27,12 @@
 // 会话增量同步（302）：
 //   - since_ts=0 为全量；since_ts>0 时回看 5 分钟（阈值 since_ts - 300000），
 //     可能返回重复会话，客户端覆盖更新即可；
-//   - 用 cid 做游标（rows cid > cursor，按 cid 升序），取 limit+1 判断 has_more，
-//     next_cursor 为本次最后一条的 cid；
+//   - 列表顺序（P3-11）：置顶在前（pinned DESC），置顶内部按 pinned_at DESC，
+//     非置顶按最后活跃时间 DESC（GREATEST(last_msg_at, channel.created_at)，
+//     空会话退化为按创建时间），最后按 cid DESC 保证稳定；
+//   - 游标为对四元组 (pinned, pinned_at, 活跃时间, cid) 的 Base64URL(JSON)
+//     编码，对客户端不透明；空游标表示第一页；取 limit+1 判断 has_more，
+//     next_cursor 为本次最后一条的编码游标；
 //   - sync_ts 在本轮请求开始时取服务端时间并作为响应返回，客户端下次增量同步
 //     以它作为 since_ts（配合 5 分钟回看，跨页期间的新变更不会永久漏掉）；
 //   - 每个 Conversation 实时计算 start_seq / unread_count / peer_read_seq，
@@ -38,6 +42,8 @@ package sync
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -297,7 +303,16 @@ func (s *Service) SyncConversations(ctx context.Context, uid string, req *syncv1
 		threshold = req.SinceTs - lookbackMs
 	}
 
-	rows, err := s.store.ListConversations(ctx, uid, threshold, req.Cursor, limit+1)
+	var cursor *ConvCursor
+	if req.Cursor != "" {
+		c, err := decodeConvCursor(req.Cursor)
+		if err != nil {
+			return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "游标非法")
+		}
+		cursor = &c
+	}
+
+	rows, err := s.store.ListConversations(ctx, uid, threshold, cursor, limit+1)
 	if err != nil {
 		return nil, wrapInternal(err)
 	}
@@ -307,7 +322,7 @@ func (s *Service) SyncConversations(ctx context.Context, uid string, req *syncv1
 	}
 	nextCursor := ""
 	if hasMore && len(rows) > 0 {
-		nextCursor = rows[len(rows)-1].Cid
+		nextCursor = encodeConvCursor(convCursorFromRow(&rows[len(rows)-1]))
 	}
 
 	convs := make([]*channelv1.Conversation, 0, len(rows))
@@ -413,6 +428,70 @@ func messageFromDB(m *sqlcgen.Message) *messagev1.Message {
 		MsgIndex:    m.MsgIndex,
 		CreatedAt:   m.CreatedAt,
 	}
+}
+
+// ConvCursor 是会话列表分页游标对应的排序键：
+// (Pinned, PinnedAt, SortAt, Cid) 按降序排序，游标指向本次页内最后一条，
+// 下一页返回排序键严格小于它的记录。对客户端不透明（Base64URL JSON）。
+type ConvCursor struct {
+	Pinned   int8
+	PinnedAt int64
+	SortAt   int64
+	Cid      string
+}
+
+type convCursorWire struct {
+	Pinned   int8   `json:"p"`
+	PinnedAt int64  `json:"pa"`
+	SortAt   int64  `json:"sa"`
+	Cid      string `json:"c"`
+}
+
+// sortAtForRow 返回会话排序用的活跃时间：max(last_msg_at, channel.created_at)。
+// 空会话（last_msg_at=0）退化为按频道创建时间排序。
+func sortAtForRow(row *sqlcgen.ListUserConversationsSinceRow) int64 {
+	if row.LastMsgAt > row.ChannelCreatedAt {
+		return row.LastMsgAt
+	}
+	return row.ChannelCreatedAt
+}
+
+func convCursorFromRow(row *sqlcgen.ListUserConversationsSinceRow) ConvCursor {
+	pinned := int8(0)
+	if row.Pinned != 0 {
+		pinned = 1
+	}
+	return ConvCursor{
+		Pinned:   pinned,
+		PinnedAt: row.PinnedAt,
+		SortAt:   sortAtForRow(row),
+		Cid:      row.Cid,
+	}
+}
+
+func encodeConvCursor(c ConvCursor) string {
+	raw, _ := json.Marshal(convCursorWire{
+		Pinned: c.Pinned, PinnedAt: c.PinnedAt, SortAt: c.SortAt, Cid: c.Cid,
+	})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeConvCursor(s string) (ConvCursor, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return ConvCursor{}, fmt.Errorf("解码游标: %w", err)
+	}
+	var w convCursorWire
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return ConvCursor{}, fmt.Errorf("解析游标: %w", err)
+	}
+	if w.Cid == "" {
+		return ConvCursor{}, errors.New("游标缺少 cid")
+	}
+	if w.Pinned != 0 && w.Pinned != 1 {
+		return ConvCursor{}, fmt.Errorf("游标 pinned 非法: %d", w.Pinned)
+	}
+	return ConvCursor{Pinned: w.Pinned, PinnedAt: w.PinnedAt, SortAt: w.SortAt, Cid: w.Cid}, nil
 }
 
 func clampLimit(v, max uint32) int {
