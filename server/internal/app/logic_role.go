@@ -25,6 +25,7 @@ import (
 	"github.com/xiaofeng/im/server/internal/logic/fanout"
 	messagepkg "github.com/xiaofeng/im/server/internal/logic/message"
 	"github.com/xiaofeng/im/server/internal/logic/seqgen"
+	syncpkg "github.com/xiaofeng/im/server/internal/logic/sync"
 	"github.com/xiaofeng/im/server/pkg/snowflake"
 	"github.com/xiaofeng/im/server/pkg/snowflake/etcdnode"
 )
@@ -219,6 +220,14 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err != nil {
 		return fail(err)
 	}
+	syncStore, err := syncpkg.NewMySQLStore(db)
+	if err != nil {
+		return fail(err)
+	}
+	syncSvc, err := syncpkg.New(syncpkg.Options{Store: syncStore})
+	if err != nil {
+		return fail(err)
+	}
 
 	reg, err := discovery.NewRegistry(etcdCli, discovery.RegistryOptions{
 		Prefix: conf.Etcd.Prefix,
@@ -239,6 +248,15 @@ func (r *logicRole) Start(ctx context.Context) error {
 	}
 	if err := srv.Register(framev1.Cmd_CMD_SEND_MSG, msgSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 SEND_MSG 处理器: %w", err))
+	}
+	for cmd, h := range map[framev1.Cmd]logicpkg.Handler{
+		framev1.Cmd_CMD_SYNC_USER_EVENTS:    syncSvc.HandleSyncUserEvents,
+		framev1.Cmd_CMD_SYNC_CHANNEL_EVENTS: syncSvc.HandleSyncChannelEvents,
+		framev1.Cmd_CMD_SYNC_CONVERSATIONS:  syncSvc.HandleSyncConversations,
+	} {
+		if err := srv.Register(cmd, h); err != nil {
+			return fail(fmt.Errorf("logic: 注册同步处理器 %v: %w", cmd, err))
+		}
 	}
 	if err := srv.Start(ctx); err != nil {
 		return fail(err)

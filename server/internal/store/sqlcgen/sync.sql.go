@@ -7,6 +7,7 @@ package sqlcgen
 
 import (
 	"context"
+	"database/sql"
 )
 
 const advanceConversationRead = `-- name: AdvanceConversationRead :exec
@@ -311,7 +312,7 @@ const listUserConversationsSince = `-- name: ListUserConversationsSince :many
 SELECT uc.cid, uc.conv_type, uc.peer_uid, uc.joined_seq, uc.left_seq, uc.clear_seq,
        uc.read_seq, uc.read_msg_index, uc.pinned, uc.pinned_at, uc.muted,
        uc.created_at, uc.updated_at,
-       c.type, c.name, c.avatar, c.notice, c.owner_uid, c.member_count,
+       c.type, c.name, c.avatar, c.notice, c.extra, c.owner_uid, c.member_count,
        c.mute_all, c.invite_mode, c.status, c.max_seq, c.min_seq, c.msg_count,
        c.last_msg_seq, c.last_msg_at, c.updated_at AS channel_updated_at
 FROM user_conversations uc
@@ -350,6 +351,7 @@ type ListUserConversationsSinceRow struct {
 	Name             string
 	Avatar           string
 	Notice           string
+	Extra            sql.NullString
 	OwnerUid         string
 	MemberCount      int32
 	MuteAll          int8
@@ -397,6 +399,7 @@ func (q *Queries) ListUserConversationsSince(ctx context.Context, arg ListUserCo
 			&i.Name,
 			&i.Avatar,
 			&i.Notice,
+			&i.Extra,
 			&i.OwnerUid,
 			&i.MemberCount,
 			&i.MuteAll,
