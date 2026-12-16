@@ -24,6 +24,7 @@ import (
 	"github.com/xiaofeng/im/server/internal/logic/channeltype"
 	"github.com/xiaofeng/im/server/internal/logic/fanout"
 	messagepkg "github.com/xiaofeng/im/server/internal/logic/message"
+	readpkg "github.com/xiaofeng/im/server/internal/logic/read"
 	"github.com/xiaofeng/im/server/internal/logic/seqgen"
 	syncpkg "github.com/xiaofeng/im/server/internal/logic/sync"
 	"github.com/xiaofeng/im/server/pkg/snowflake"
@@ -44,6 +45,7 @@ type logicRole struct {
 	db      *sql.DB
 	redis   redis.UniversalClient
 	pool    *downlink.ClientPool
+	readSvc *readpkg.Service
 	watchWG sync.WaitGroup
 	started bool
 	stopped bool
@@ -220,6 +222,24 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err != nil {
 		return fail(err)
 	}
+	readStore, err := readpkg.NewMySQLStore(db, seqgen.New())
+	if err != nil {
+		return fail(err)
+	}
+	readPending, err := readpkg.NewRedisPending(rc)
+	if err != nil {
+		return fail(err)
+	}
+	readSvc, err := readpkg.New(readpkg.Options{
+		Store:     readStore,
+		Pending:   readPending,
+		Types:     types,
+		Publisher: publisher,
+		Logger:    log,
+	})
+	if err != nil {
+		return fail(err)
+	}
 	syncStore, err := syncpkg.NewMySQLStore(db)
 	if err != nil {
 		return fail(err)
@@ -249,6 +269,9 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err := srv.Register(framev1.Cmd_CMD_SEND_MSG, msgSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 SEND_MSG 处理器: %w", err))
 	}
+	if err := srv.Register(framev1.Cmd_CMD_MARK_READ, readSvc.Handle); err != nil {
+		return fail(fmt.Errorf("logic: 注册 MARK_READ 处理器: %w", err))
+	}
 	for cmd, h := range map[framev1.Cmd]logicpkg.Handler{
 		framev1.Cmd_CMD_SYNC_USER_EVENTS:    syncSvc.HandleSyncUserEvents,
 		framev1.Cmd_CMD_SYNC_CHANNEL_EVENTS: syncSvc.HandleSyncChannelEvents,
@@ -269,6 +292,7 @@ func (r *logicRole) Start(ctx context.Context) error {
 	r.db = db
 	r.redis = rc
 	r.pool = pool
+	r.readSvc = readSvc
 	r.started = true
 
 	go func() {
@@ -311,6 +335,13 @@ func (r *logicRole) Stop(ctx context.Context) error {
 		if err := r.srv.Stop(ctx); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if r.readSvc != nil {
+		cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := r.readSvc.Close(cctx); err != nil {
+			errs = append(errs, err)
+		}
+		ccancel()
 	}
 	if r.alloc != nil {
 		if err := r.alloc.Close(); err != nil {
