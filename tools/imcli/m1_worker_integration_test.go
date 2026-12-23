@@ -31,9 +31,20 @@ func TestM1LargeGroupKafkaFanoutWorker(t *testing.T) {
 		t.Fatalf("大群发消息: %v", err)
 	}
 	event := m1WaitEvent(t, bobClient, func(ev *eventv1.Event) bool {
-		return ev.GetType() == eventv1.EventType_EVENT_MESSAGE_NEW && ev.GetChannelSeq() == ack.GetSeq()
+		return ev.GetType() == eventv1.EventType_EVENT_CHANNEL_NOTIFY && ev.GetChannelNotify().GetMaxSeq() >= ack.GetSeq()
 	})
-	if event.GetMessageNew().GetMsgId() != ack.GetMsgId() {
-		t.Fatalf("worker 推送消息 = %+v", event.GetMessageNew())
+	if event.GetChannelNotify().GetCid() != cid || event.GetChannelSeq() != 0 {
+		t.Fatalf("worker 合并通知 = %+v", event)
+	}
+	resp, err := bobClient.SyncChannelEvents(ctx, cid, 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetEvents()) != 1 || resp.GetEvents()[0].GetMessageNew().GetMsgId() != ack.GetMsgId() {
+		t.Fatalf("notify 后 301 消息 = %+v", resp.GetEvents())
+	}
+	conv := env.conversation(t, bobClient, cid)
+	if conv.GetUnreadCount() != 0 || conv.GetMsgCount() != 1 {
+		t.Fatalf("大群读扩散摘要 = %+v", conv)
 	}
 }

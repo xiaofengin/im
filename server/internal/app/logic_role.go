@@ -294,7 +294,7 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err != nil {
 		return fail(err)
 	}
-	syncSvc, err := syncpkg.New(syncpkg.Options{Store: syncStore})
+	syncSvc, err := syncpkg.New(syncpkg.Options{Store: syncStore, Types: types})
 	if err != nil {
 		return fail(err)
 	}

@@ -3,6 +3,7 @@ package fanout
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	channelv1 "github.com/xiaofeng/im/server/gen/proto/im/channel/v1"
@@ -46,13 +47,22 @@ type workerPubCall struct {
 }
 
 type fakeWorkerPublisher struct {
+	mu    sync.Mutex
 	calls []workerPubCall
 	err   error
 }
 
 func (f *fakeWorkerPublisher) PublishEvent(_ context.Context, uids []string, event *eventv1.Event) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls = append(f.calls, workerPubCall{uids: append([]string(nil), uids...), event: event})
 	return f.err
+}
+
+func (f *fakeWorkerPublisher) snapshot() []workerPubCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]workerPubCall(nil), f.calls...)
 }
 
 func TestEventWorkerThresholdAndErrors(t *testing.T) {
@@ -76,10 +86,11 @@ func TestEventWorkerThresholdAndErrors(t *testing.T) {
 	if err := worker.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(publisher.calls) != 1 || len(publisher.calls[0].uids) != 2 {
-		t.Fatalf("大群 worker 投递 = %+v", publisher.calls)
-	}
 	worker.Close()
+	if len(publisher.calls) != 1 || len(publisher.calls[0].uids) != 2 ||
+		publisher.calls[0].event.GetType() != eventv1.EventType_EVENT_CHANNEL_NOTIFY {
+		t.Fatalf("大群 worker 合并通知 = %+v", publisher.calls)
+	}
 	if consumer.closeCalls != 1 {
 		t.Fatalf("worker Close = %d", consumer.closeCalls)
 	}
@@ -91,9 +102,10 @@ func TestEventWorkerThresholdAndErrors(t *testing.T) {
 	store.err = nil
 	store.ch.MemberCount = 3
 	publisher.err = errors.New("push down")
-	if err := worker.Run(context.Background()); err == nil {
-		t.Fatal("推送错误应传播")
+	if err := worker.Run(context.Background()); err != nil {
+		t.Fatalf("通知入队不应受后台投递错误影响: %v", err)
 	}
+	worker.Close()
 }
 
 func TestEventWorkerSkipsNonGroupAndEmpty(t *testing.T) {

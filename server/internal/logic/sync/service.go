@@ -59,6 +59,7 @@ import (
 	messagev1 "github.com/xiaofeng/im/server/gen/proto/im/message/v1"
 	syncv1 "github.com/xiaofeng/im/server/gen/proto/im/sync/v1"
 	"github.com/xiaofeng/im/server/internal/logic"
+	"github.com/xiaofeng/im/server/internal/logic/channeltype"
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
@@ -73,9 +74,14 @@ const (
 	convTypeGroup  = int8(channelv1.ConvType_CONV_TYPE_GROUP)
 )
 
+type TypeProvider interface {
+	ByConvType(channelv1.ConvType) (channeltype.Type, bool)
+}
+
 // Options 是 New 的参数。Store 必填。
 type Options struct {
 	Store Store
+	Types TypeProvider
 	// Clock 注入时钟（sync_ts），仅供测试；默认 time.Now。
 	Clock func() time.Time
 }
@@ -83,6 +89,7 @@ type Options struct {
 // Service 是同步接口的业务实现。除可注入的时钟外无状态，并发安全。
 type Service struct {
 	store Store
+	types TypeProvider
 	now   func() time.Time
 }
 
@@ -95,7 +102,7 @@ func New(opts Options) (*Service, error) {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Service{store: opts.Store, now: clock}, nil
+	return &Service{store: opts.Store, types: opts.Types, now: clock}, nil
 }
 
 // HandleSyncUserEvents 是 logic.Server 的 SYNC_USER_EVENTS (300) 处理器。
@@ -350,6 +357,11 @@ func (s *Service) buildConversation(ctx context.Context, uid string, row *sqlcge
 			unread = math.MaxUint32
 		} else {
 			unread = uint32(diff)
+		}
+	}
+	if row.Type == convTypeGroup && s.types != nil {
+		if typ, ok := s.types.ByConvType(channelv1.ConvType_CONV_TYPE_GROUP); ok && typ.FullPushThreshold > 0 && row.MemberCount > int32(typ.FullPushThreshold) {
+			unread = 0
 		}
 	}
 	conv := &channelv1.Conversation{

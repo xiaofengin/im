@@ -33,13 +33,15 @@ type EventWorker struct {
 	store     WorkerStore
 	publisher EventPublisher
 	types     WorkerTypes
+	notifier  *Notifier
 }
 
 func NewEventWorker(consumer EventConsumer, store WorkerStore, publisher EventPublisher, types WorkerTypes) (*EventWorker, error) {
 	if consumer == nil || store == nil || publisher == nil || types == nil {
 		return nil, errors.New("fanout: consumer/store/publisher/types 不能为空")
 	}
-	return &EventWorker{consumer: consumer, store: store, publisher: publisher, types: types}, nil
+	return &EventWorker{consumer: consumer, store: store, publisher: publisher, types: types,
+		notifier: NewNotifier(publisher, notifyWindow, nil)}, nil
 }
 
 func (w *EventWorker) Run(ctx context.Context) error {
@@ -68,12 +70,14 @@ func (w *EventWorker) Run(ctx context.Context) error {
 		if len(recipients) == 0 {
 			return nil
 		}
-		return w.publisher.PublishEvent(ctx, recipients, event)
+		w.notifier.Notify(event.GetCid(), recipients, event.GetChannelSeq(), event.GetCreatedAt())
+		return nil
 	})
 }
 
 func (w *EventWorker) Close() {
 	if w != nil {
 		w.consumer.Close()
+		_ = w.notifier.Close()
 	}
 }
