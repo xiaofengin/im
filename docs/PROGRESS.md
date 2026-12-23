@@ -107,3 +107,9 @@
 | P4-16 | SDK 日志：本地滚动文件、级别控制、日志上传接口 | 完成 | | `sdk/core/logx`：按 `{dataDir}/logs/sdk-YYYY-MM-DD.log` 写 JSONL，目录 0750/文件 0600；跨天自动切换并清理超过 7 天的日志，Debug/Info/Warn/Error 级别过滤，SetLevel/Level 可运行时调整，slog LevelVar 与文件锁保证并发安全。Uploader 按日期顺序上传全部日志，返回读取/上传错误；Close 幂等并阻止后续写入。覆盖级别过滤、JSON 字段、跨天滚动、旧文件清理、上传顺序/错误、关闭与 nil 参数，覆盖率 86.9%（SDK 总覆盖率 86.1%），race×3 通过 |
 | P4-17 | `imcli` 切换为基于 Go Core 实现 | 完成 | | `tools/imcli/internal/client` 删除第二套 coder/websocket + framecode 协议栈，改为复用 `sdk/core/transport` 与 `sdk/core/protocol`：Dial、AUTH、req_id/响应匹配、单请求超时、二进制读写、关闭错误与事件分发统一由 Core 处理；imcli 保留 CLI 命令、心跳、同步 runner 和 JSON 状态，不修改业务行为。现有 main/client/state 全部测试通过，client 覆盖率 82.2%（总覆盖率 84.8%），race×3 通过；真实 M1（单聊收发与幂等、离线 100 条恢复、双端消息与已读同步）再次通过 |
 | P4-18 | 测试：单元测试 + 对接本地环境的集成测试 + 弱网测试（toxiproxy） | 完成 | | 新增 `make test-weak-network`：Toxiproxy 下行 150ms 延迟、±50ms 抖动、512KB/s 限速，真实 M1 单聊收发与幂等、离线 100 条恢复、双端消息与已读同步通过，常规 `make test-integration` 同样通过；支持本地二进制与 Docker weaknet profile，校验 toxic 实际生效参数并清理代理。新增 `make build-mobile`，固定 gomobile/gobind 工具版本、`sqlite_fts5`、`-s -w` 与 trimpath；iOS 禁用废弃 bitcode、C 编译 `-Os` 后合并静态归档并保留公开符号，Objective-C 消费端（ApiListener + ApiNewClient）真实链接通过。逐架构解压大小均 ≤12MiB：Android arm-v7a 10.38、arm64-v8a 10.40、x86 10.48、x86_64 11.07MiB；iOS 设备 arm64 11.44、模拟器 arm64 11.44、x86_64 10.86MiB。移动端采用 go-sqlite3 CGO 驱动，桌面/测试保留 modernc 纯 Go 驱动，双驱动 SDK 全量 race 测试与 vet 通过；`make test`、`make vet`、`make build`、`make build-imcli` 通过 |
+
+## P5 消息操作
+
+| 编号 | 任务 | 状态 | 提交 | 备注 |
+|---|---|---|---|---|
+| P5-1 | 全部消息内容类型的服务端校验 | 完成 | | `internal/logic/message`：按 MsgType 解码并校验全部 Content；统一 content 1B～64KiB，文本按可配置字符数、命令 text/data 至少一个非空、custom_type 必填/长度/控制字符检查。图片/语音/视频/文件校验 HTTP(S) URL（可选 thumb/cover 同样校验）、正数 size、媒体宽高与时长、format、文件名与标准 MIME；data/extra 原样透传。新增逐类型合法/非法边界测试，覆盖空/非法 URL、零数值、格式/长度、路径文件名、空命令、自定义类型与可选字段，失败统一 CODE_MSG_INVALID 且不进入事务。`docs/design/protocol.md` 同步约束。消息包覆盖率 94.1%，`make test`、`make vet`、`make build`、`make build-imcli`、`make test-integration` 通过 |

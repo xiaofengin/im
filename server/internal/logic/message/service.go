@@ -5,7 +5,7 @@
 //  1. 参数校验：cid、client_msg_id、消息类型与内容；
 //  2. 幂等检查：按 (cid, sender, client_msg_id) 查询 messages，命中直接返回原
 //     seq / msg_id / created_at（重复请求、断线重试不会重复写入）；
-//  3. 内容校验：按消息类型解码对应 Content，文本/命令消息检查长度；
+//  3. 内容校验：按消息类型解码 Content，校验必填字段、URL、数值与长度；
 //  4. 发送前校验：会话存在且状态正常，当前用户是成员，频道类型允许用户发送；
 //  5. 生成 msg_id（Snowflake）；
 //  6. 事务落库（MySQLStore.SendMessage）：
@@ -27,6 +27,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -49,6 +51,12 @@ import (
 const (
 	maxCIDLen         = 140
 	maxClientMsgIDLen = 64
+	maxContentBytes   = 64 * 1024
+	maxContentURLLen  = 2048
+	maxFileNameLen    = 255
+	maxFormatLen      = 32
+	maxMIMELen        = 128
+	maxCustomTypeLen  = 64
 	maxCommandTextLen = 500
 	fallbackTextMax   = 5000
 	// fanoutTimeout 是异步在线投递的总超时（查路由 + 各网关 Push）。
@@ -391,19 +399,19 @@ func (s *Service) checkChannel(ctx context.Context, senderUID string, ch *sqlcge
 	return nil
 }
 
-// validateContent 校验消息类型合法、Content 能按对应 protobuf 解码且长度符合限制。
-//
-// P5-1 会在此之上补充各内容类型的字段级校验；这里先保证类型/编码/长度正确，
-// 防止垃圾数据进入事务与事件流。
+// validateContent 校验类型、protobuf 编码及各内容类型的必填字段。
 func (s *Service) validateContent(msgType messagev1.MsgType, content []byte) error {
 	if len(content) == 0 {
 		return errs.New(commonv1.Code_CODE_MSG_INVALID, "消息内容不能为空")
 	}
+	if len(content) > maxContentBytes {
+		return errs.Newf(commonv1.Code_CODE_MSG_INVALID, "消息内容不能超过 %d 字节", maxContentBytes)
+	}
 	switch msgType {
 	case messagev1.MsgType_MSG_TEXT:
 		var c messagev1.TextContent
-		if err := proto.Unmarshal(content, &c); err != nil {
-			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		if err := unmarshalContent(content, &c); err != nil {
+			return err
 		}
 		n := utf8.RuneCountInString(c.Text)
 		if n == 0 {
@@ -415,41 +423,161 @@ func (s *Service) validateContent(msgType messagev1.MsgType, content []byte) err
 		}
 	case messagev1.MsgType_MSG_IMAGE:
 		var c messagev1.ImageContent
-		if err := proto.Unmarshal(content, &c); err != nil {
-			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		if err := unmarshalContent(content, &c); err != nil {
+			return err
+		}
+		if err := validateContentURL(c.Url, "url", true); err != nil {
+			return err
+		}
+		if err := validateContentURL(c.ThumbUrl, "thumb_url", false); err != nil {
+			return err
+		}
+		if c.Width == 0 || c.Height == 0 {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "图片宽高必须大于 0")
+		}
+		if c.Size == 0 {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "图片大小必须大于 0")
+		}
+		if err := validateFormat(c.Format); err != nil {
+			return err
 		}
 	case messagev1.MsgType_MSG_VOICE:
 		var c messagev1.VoiceContent
-		if err := proto.Unmarshal(content, &c); err != nil {
-			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		if err := unmarshalContent(content, &c); err != nil {
+			return err
+		}
+		if err := validateContentURL(c.Url, "url", true); err != nil {
+			return err
+		}
+		if c.DurationMs == 0 {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "语音时长必须大于 0")
+		}
+		if c.Size == 0 {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "语音大小必须大于 0")
+		}
+		if err := validateFormat(c.Format); err != nil {
+			return err
 		}
 	case messagev1.MsgType_MSG_VIDEO:
 		var c messagev1.VideoContent
-		if err := proto.Unmarshal(content, &c); err != nil {
-			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		if err := unmarshalContent(content, &c); err != nil {
+			return err
+		}
+		if err := validateContentURL(c.Url, "url", true); err != nil {
+			return err
+		}
+		if err := validateContentURL(c.CoverUrl, "cover_url", false); err != nil {
+			return err
+		}
+		if c.DurationMs == 0 {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "视频时长必须大于 0")
+		}
+		if c.Width == 0 || c.Height == 0 {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "视频宽高必须大于 0")
+		}
+		if c.Size == 0 {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "视频大小必须大于 0")
 		}
 	case messagev1.MsgType_MSG_FILE:
 		var c messagev1.FileContent
-		if err := proto.Unmarshal(content, &c); err != nil {
-			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		if err := unmarshalContent(content, &c); err != nil {
+			return err
+		}
+		if err := validateContentURL(c.Url, "url", true); err != nil {
+			return err
+		}
+		if strings.TrimSpace(c.Name) == "" {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "文件名不能为空")
+		}
+		if utf8.RuneCountInString(c.Name) > maxFileNameLen {
+			return errs.Newf(commonv1.Code_CODE_MSG_INVALID, "文件名不能超过 %d 字符", maxFileNameLen)
+		}
+		if hasControl(c.Name) || strings.ContainsAny(c.Name, `/\\`) {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "文件名含非法字符")
+		}
+		if c.Size == 0 {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "文件大小必须大于 0")
+		}
+		if len(c.Mime) > maxMIMELen {
+			return errs.Newf(commonv1.Code_CODE_MSG_INVALID, "MIME 不能超过 %d 字节", maxMIMELen)
+		}
+		if !strings.Contains(c.Mime, "/") {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "MIME 格式错误")
+		}
+		if _, _, err := mime.ParseMediaType(c.Mime); err != nil {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "MIME 格式错误")
 		}
 	case messagev1.MsgType_MSG_COMMAND:
 		var c messagev1.CommandContent
-		if err := proto.Unmarshal(content, &c); err != nil {
-			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		if err := unmarshalContent(content, &c); err != nil {
+			return err
+		}
+		if c.Text == "" && len(c.Data) == 0 {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "命令消息的 text 和 data 不能同时为空")
 		}
 		if utf8.RuneCountInString(c.Text) > maxCommandTextLen {
 			return errs.Newf(commonv1.Code_CODE_MSG_INVALID, "命令消息文本不能超过 %d 字符", maxCommandTextLen)
 		}
 	case messagev1.MsgType_MSG_CUSTOM:
 		var c messagev1.CustomContent
-		if err := proto.Unmarshal(content, &c); err != nil {
-			return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+		if err := unmarshalContent(content, &c); err != nil {
+			return err
+		}
+		if strings.TrimSpace(c.CustomType) == "" {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "custom_type 不能为空")
+		}
+		if utf8.RuneCountInString(c.CustomType) > maxCustomTypeLen {
+			return errs.Newf(commonv1.Code_CODE_MSG_INVALID, "custom_type 不能超过 %d 字符", maxCustomTypeLen)
+		}
+		if hasControl(c.CustomType) {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "custom_type 含非法字符")
 		}
 	case messagev1.MsgType_MSG_SYSTEM:
 		return errs.New(commonv1.Code_CODE_MSG_INVALID, "系统通知只能由服务端发送")
 	default:
 		return errs.New(commonv1.Code_CODE_MSG_INVALID, "不支持的消息类型")
+	}
+	return nil
+}
+
+func unmarshalContent(content []byte, dst proto.Message) error {
+	if err := proto.Unmarshal(content, dst); err != nil {
+		return errs.Wrap(err, commonv1.Code_CODE_MSG_INVALID, "消息内容格式错误")
+	}
+	return nil
+}
+
+func validateContentURL(raw, field string, required bool) error {
+	if raw == "" {
+		if required {
+			return errs.Newf(commonv1.Code_CODE_MSG_INVALID, "%s 不能为空", field)
+		}
+		return nil
+	}
+	if len(raw) > maxContentURLLen {
+		return errs.Newf(commonv1.Code_CODE_MSG_INVALID, "%s 不能超过 %d 字节", field, maxContentURLLen)
+	}
+	u, err := url.ParseRequestURI(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return errs.Newf(commonv1.Code_CODE_MSG_INVALID, "%s 必须是有效的 HTTP(S) URL", field)
+	}
+	return nil
+}
+
+func validateFormat(format string) error {
+	if format == "" {
+		return errs.New(commonv1.Code_CODE_MSG_INVALID, "format 不能为空")
+	}
+	if len(format) > maxFormatLen {
+		return errs.Newf(commonv1.Code_CODE_MSG_INVALID, "format 不能超过 %d 字节", maxFormatLen)
+	}
+	for i := 0; i < len(format); i++ {
+		c := format[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || strings.ContainsRune("-+._", rune(c)) {
+			continue
+		}
+		return errs.New(commonv1.Code_CODE_MSG_INVALID, "format 含非法字符")
 	}
 	return nil
 }
