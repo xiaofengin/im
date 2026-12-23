@@ -130,6 +130,8 @@ message Frame {
 
 成员变更：ADD_MEMBERS 按 `invite_mode` 校验操作人，已在群或不存在的用户进入 `failed_uids`，其余成员共享一个 120 事件；超过 `max_members` 返回 30004。新成员的 `joined_seq=member.added.seq`、`read_seq=joined_seq`、`read_msg_index=channels.msg_count`，因此看不到入群前消息且未读为零。REMOVE_MEMBERS 要求管理权限，管理员只能移除普通成员，群主可移除管理员，全部目标在一个事务中完成并写单个 121(reason=1)；禁止用移除命令操作自己，主动退群使用 QUIT_GROUP(reason=2)，普通成员可退群，群主返回 30009。每次移除/退出同步更新 member_count 和本人 left_seq，并给退出用户单独写 204 用户事件；退出后 302 不再返回会话，301 返回空列表，其他成员通过 121 得知变化。
 
+角色与禁言：SET_MEMBER_ROLE 仅群主可把普通成员与管理员（role 1/2）互相调整，不能修改群主角色；MUTE_MEMBER 要求管理权限，管理员只能禁言普通成员，群主可禁言管理员，禁止禁言自己或群主，`duration_sec=0` 解除禁言，其他正数计算 `muted_until=now+duration*1000`。每次实际角色变化写 `member.updated`(122)。MUTE_ALL 由群主/管理员切换，写 `channel.updated.mute_all`(111)。重复角色或禁言设置保持幂等，不消耗频道 seq；禁言与全员禁言的发送检查在 P7-5 统一接入。
+
 ### 4.6 用户（7xx）
 
 | cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |

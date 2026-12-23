@@ -70,6 +70,15 @@ func (fakeStore) AddMembers(context.Context, AddMembersInput) (*AddMembersResult
 func (fakeStore) RemoveMember(context.Context, RemoveMemberInput) (*RemoveMemberResult, error) {
 	return &RemoveMemberResult{}, nil
 }
+func (fakeStore) SetMemberRole(context.Context, MemberRoleInput) (*EventResult, error) {
+	return &EventResult{}, nil
+}
+func (fakeStore) MuteMember(context.Context, MuteMemberInput) (*EventResult, error) {
+	return &EventResult{}, nil
+}
+func (fakeStore) MuteAll(context.Context, MuteAllInput) (*EventResult, error) {
+	return &EventResult{}, nil
+}
 
 func newTestService(t *testing.T) (*Service, *fakeIDs) {
 	t.Helper()

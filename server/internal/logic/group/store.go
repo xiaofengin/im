@@ -28,6 +28,9 @@ type Store interface {
 	TransferGroup(ctx context.Context, in TransferInput) (*EventResult, error)
 	AddMembers(ctx context.Context, in AddMembersInput) (*AddMembersResult, error)
 	RemoveMember(ctx context.Context, in RemoveMemberInput) (*RemoveMemberResult, error)
+	SetMemberRole(ctx context.Context, in MemberRoleInput) (*EventResult, error)
+	MuteMember(ctx context.Context, in MuteMemberInput) (*EventResult, error)
+	MuteAll(ctx context.Context, in MuteAllInput) (*EventResult, error)
 }
 
 type CreateInput struct {
@@ -104,6 +107,29 @@ type RemoveMemberResult struct {
 	ChannelEvent *eventv1.Event
 	UserEvents   []*eventv1.Event
 	TargetUIDs   []string
+}
+
+type MemberRoleInput struct {
+	CID         string
+	OperatorUID string
+	TargetUID   string
+	Role        int8
+	Now         int64
+}
+
+type MuteMemberInput struct {
+	CID         string
+	OperatorUID string
+	TargetUID   string
+	MutedUntil  int64
+	Now         int64
+}
+
+type MuteAllInput struct {
+	CID         string
+	OperatorUID string
+	Muted       bool
+	Now         int64
 }
 
 type MySQLStore struct {
@@ -462,6 +488,8 @@ func allocEvent(ctx context.Context, alloc *seqgen.Allocator, tx *sql.Tx, cid, o
 	case *eventv1.Event_ChannelDismissed:
 		event.Payload = p
 	case *eventv1.Event_ChannelOwnerTransferred:
+		event.Payload = p
+	case *eventv1.Event_MemberUpdated:
 		event.Payload = p
 	default:
 		return nil, fmt.Errorf("group: 未知事件载荷 %T", payload)

@@ -331,13 +331,16 @@ func (r *logicRole) Start(ctx context.Context) error {
 		return fail(fmt.Errorf("logic: 注册 CLEAR_HISTORY 处理器: %w", err))
 	}
 	for cmd, h := range map[framev1.Cmd]logicpkg.Handler{
-		framev1.Cmd_CMD_CREATE_GROUP:   groupSvc.HandleCreateGroup,
-		framev1.Cmd_CMD_UPDATE_GROUP:   groupSvc.HandleUpdateGroup,
-		framev1.Cmd_CMD_DISMISS_GROUP:  groupSvc.HandleDismissGroup,
-		framev1.Cmd_CMD_TRANSFER_GROUP: groupSvc.HandleTransferGroup,
-		framev1.Cmd_CMD_ADD_MEMBERS:    groupSvc.HandleAddMembers,
-		framev1.Cmd_CMD_REMOVE_MEMBERS: groupSvc.HandleRemoveMembers,
-		framev1.Cmd_CMD_QUIT_GROUP:     groupSvc.HandleQuitGroup,
+		framev1.Cmd_CMD_CREATE_GROUP:    groupSvc.HandleCreateGroup,
+		framev1.Cmd_CMD_UPDATE_GROUP:    groupSvc.HandleUpdateGroup,
+		framev1.Cmd_CMD_DISMISS_GROUP:   groupSvc.HandleDismissGroup,
+		framev1.Cmd_CMD_TRANSFER_GROUP:  groupSvc.HandleTransferGroup,
+		framev1.Cmd_CMD_ADD_MEMBERS:     groupSvc.HandleAddMembers,
+		framev1.Cmd_CMD_REMOVE_MEMBERS:  groupSvc.HandleRemoveMembers,
+		framev1.Cmd_CMD_QUIT_GROUP:      groupSvc.HandleQuitGroup,
+		framev1.Cmd_CMD_SET_MEMBER_ROLE: groupSvc.HandleSetMemberRole,
+		framev1.Cmd_CMD_MUTE_MEMBER:     groupSvc.HandleMuteMember,
+		framev1.Cmd_CMD_MUTE_ALL:        groupSvc.HandleMuteAll,
 	} {
 		if err := srv.Register(cmd, h); err != nil {
 			return fail(fmt.Errorf("logic: 注册群管理处理器 %v: %w", cmd, err))
