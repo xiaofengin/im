@@ -877,6 +877,99 @@ func (x *GetReadReceiptResp) GetReadUids() []string {
 	return nil
 }
 
+// ========== 本地全文搜索（SDK 内部，不经过服务端） ==========
+type SearchLocalReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Keyword       string                 `protobuf:"bytes,1,opt,name=keyword,proto3" json:"keyword,omitempty"`
+	Cid           string                 `protobuf:"bytes,2,opt,name=cid,proto3" json:"cid,omitempty"`                                                    // 空 = 全部会话
+	SenderUid     string                 `protobuf:"bytes,3,opt,name=sender_uid,json=senderUid,proto3" json:"sender_uid,omitempty"`                       // 空 = 全部发送者
+	MsgType       MsgType                `protobuf:"varint,4,opt,name=msg_type,json=msgType,proto3,enum=im.message.v1.MsgType" json:"msg_type,omitempty"` // 0 = 全部类型
+	Before        int64                  `protobuf:"varint,5,opt,name=before,proto3" json:"before,omitempty"`                                             // 0 = 不限时间
+	After         int64                  `protobuf:"varint,6,opt,name=after,proto3" json:"after,omitempty"`                                               // 0 = 不限时间
+	Limit         uint32                 `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`                                               // ≤ 50
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchLocalReq) Reset() {
+	*x = SearchLocalReq{}
+	mi := &file_im_message_v1_ops_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchLocalReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchLocalReq) ProtoMessage() {}
+
+func (x *SearchLocalReq) ProtoReflect() protoreflect.Message {
+	mi := &file_im_message_v1_ops_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchLocalReq.ProtoReflect.Descriptor instead.
+func (*SearchLocalReq) Descriptor() ([]byte, []int) {
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *SearchLocalReq) GetKeyword() string {
+	if x != nil {
+		return x.Keyword
+	}
+	return ""
+}
+
+func (x *SearchLocalReq) GetCid() string {
+	if x != nil {
+		return x.Cid
+	}
+	return ""
+}
+
+func (x *SearchLocalReq) GetSenderUid() string {
+	if x != nil {
+		return x.SenderUid
+	}
+	return ""
+}
+
+func (x *SearchLocalReq) GetMsgType() MsgType {
+	if x != nil {
+		return x.MsgType
+	}
+	return MsgType_MSG_TYPE_UNSPECIFIED
+}
+
+func (x *SearchLocalReq) GetBefore() int64 {
+	if x != nil {
+		return x.Before
+	}
+	return 0
+}
+
+func (x *SearchLocalReq) GetAfter() int64 {
+	if x != nil {
+		return x.After
+	}
+	return 0
+}
+
+func (x *SearchLocalReq) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
 var File_im_message_v1_ops_proto protoreflect.FileDescriptor
 
 const file_im_message_v1_ops_proto_rawDesc = "" +
@@ -936,7 +1029,16 @@ const file_im_message_v1_ops_proto_rawDesc = "" +
 	"\n" +
 	"read_count\x18\x01 \x01(\rR\treadCount\x12!\n" +
 	"\funread_count\x18\x02 \x01(\rR\vunreadCount\x12\x1b\n" +
-	"\tread_uids\x18\x03 \x03(\tR\breadUids*X\n" +
+	"\tread_uids\x18\x03 \x03(\tR\breadUids\"\xd2\x01\n" +
+	"\x0eSearchLocalReq\x12\x18\n" +
+	"\akeyword\x18\x01 \x01(\tR\akeyword\x12\x10\n" +
+	"\x03cid\x18\x02 \x01(\tR\x03cid\x12\x1d\n" +
+	"\n" +
+	"sender_uid\x18\x03 \x01(\tR\tsenderUid\x121\n" +
+	"\bmsg_type\x18\x04 \x01(\x0e2\x16.im.message.v1.MsgTypeR\amsgType\x12\x16\n" +
+	"\x06before\x18\x05 \x01(\x03R\x06before\x12\x14\n" +
+	"\x05after\x18\x06 \x01(\x03R\x05after\x12\x14\n" +
+	"\x05limit\x18\a \x01(\rR\x05limit*X\n" +
 	"\vDeleteScope\x12\x1c\n" +
 	"\x18DELETE_SCOPE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11DELETE_SCOPE_SELF\x10\x01\x12\x14\n" +
@@ -955,7 +1057,7 @@ func file_im_message_v1_ops_proto_rawDescGZIP() []byte {
 }
 
 var file_im_message_v1_ops_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_im_message_v1_ops_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_im_message_v1_ops_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_im_message_v1_ops_proto_goTypes = []any{
 	(DeleteScope)(0),           // 0: im.message.v1.DeleteScope
 	(*SendMsgReq)(nil),         // 1: im.message.v1.SendMsgReq
@@ -972,16 +1074,18 @@ var file_im_message_v1_ops_proto_goTypes = []any{
 	(*MarkReadResp)(nil),       // 12: im.message.v1.MarkReadResp
 	(*GetReadReceiptReq)(nil),  // 13: im.message.v1.GetReadReceiptReq
 	(*GetReadReceiptResp)(nil), // 14: im.message.v1.GetReadReceiptResp
-	(MsgType)(0),               // 15: im.message.v1.MsgType
+	(*SearchLocalReq)(nil),     // 15: im.message.v1.SearchLocalReq
+	(MsgType)(0),               // 16: im.message.v1.MsgType
 }
 var file_im_message_v1_ops_proto_depIdxs = []int32{
-	15, // 0: im.message.v1.SendMsgReq.type:type_name -> im.message.v1.MsgType
+	16, // 0: im.message.v1.SendMsgReq.type:type_name -> im.message.v1.MsgType
 	0,  // 1: im.message.v1.DeleteMsgReq.scope:type_name -> im.message.v1.DeleteScope
-	2,  // [2:2] is the sub-list for method output_type
-	2,  // [2:2] is the sub-list for method input_type
-	2,  // [2:2] is the sub-list for extension type_name
-	2,  // [2:2] is the sub-list for extension extendee
-	0,  // [0:2] is the sub-list for field type_name
+	16, // 2: im.message.v1.SearchLocalReq.msg_type:type_name -> im.message.v1.MsgType
+	3,  // [3:3] is the sub-list for method output_type
+	3,  // [3:3] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_im_message_v1_ops_proto_init() }
@@ -996,7 +1100,7 @@ func file_im_message_v1_ops_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_im_message_v1_ops_proto_rawDesc), len(file_im_message_v1_ops_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   14,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

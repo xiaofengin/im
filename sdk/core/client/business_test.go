@@ -165,7 +165,7 @@ func TestMarkReadAndSettings(t *testing.T) {
 	if err := st.UpsertConversation(context.Background(), &store.Conversation{CID: "g:1", MaxSeq: 5, MsgCount: 5}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.MarkRead(context.Background(), "g:1", 5); err != nil {
+	if _, err := c.MarkRead(context.Background(), "g:1", 5); err != nil {
 		t.Fatal(err)
 	}
 	conv, _ := st.GetConversation(context.Background(), "g:1")

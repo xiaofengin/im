@@ -208,17 +208,17 @@ func messageContent(req SendMessageReq) ([]byte, error) {
 }
 
 // MarkRead 上报已读，成功后更新本地已读位置。
-func (c *Client) MarkRead(ctx context.Context, cid string, seq uint64) error {
+func (c *Client) MarkRead(ctx context.Context, cid string, seq uint64) (*messagev1.MarkReadResp, error) {
 	if c == nil || cid == "" {
-		return errors.New("client: cid 不能为空")
+		return nil, errors.New("client: cid 不能为空")
 	}
 	resp := &messagev1.MarkReadResp{}
 	if err := c.requester.Request(ctx, framev1.Cmd_CMD_MARK_READ, &messagev1.MarkReadReq{Cid: cid, Seq: seq}, resp); err != nil {
-		return err
+		return nil, err
 	}
 	conv, err := c.conversation(ctx, cid)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	conv.ReadSeq = resp.ReadSeq
 	if seq >= conv.MaxSeq {
@@ -226,7 +226,10 @@ func (c *Client) MarkRead(ctx context.Context, cid string, seq uint64) error {
 	} else if msg, err := c.store.GetMessage(ctx, cid, seq); err == nil {
 		conv.ReadMsgIndex = msg.MsgIndex
 	}
-	return c.store.UpsertConversation(ctx, conv)
+	if err := c.store.UpsertConversation(ctx, conv); err != nil {
+		return nil, err
+	}
+	return resp, nil
 }
 
 // MarkConversationReadLocally 只清零本地未读，不发起网络请求。

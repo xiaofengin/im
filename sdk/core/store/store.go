@@ -138,6 +138,24 @@ func (s *Store) Close() error {
 	return s.closeErr
 }
 
+// Destroy 关闭并删除当前用户的数据库及 WAL 文件，用于主动登出清理本地数据。
+func (s *Store) Destroy() error {
+	if s == nil {
+		return nil
+	}
+	path := s.path
+	if err := s.Close(); err != nil {
+		return err
+	}
+	var errs []error
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Meta 读取键值配置。
 func (s *Store) Meta(ctx context.Context, key string) (string, error) {
 	if s == nil || s.db == nil {

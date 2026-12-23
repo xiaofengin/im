@@ -21,13 +21,16 @@ func (s *Store) InsertMessages(ctx context.Context, messages []Message) error {
 			if m.CreatedAt == 0 {
 				m.CreatedAt = nowMillis()
 			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO messages
+			result, err := tx.ExecContext(ctx, `INSERT INTO messages
 				(cid,seq,msg_id,client_msg_id,sender_uid,type,content,status,send_status,version,msg_index,hidden,local_extra,edited_at,created_at)
 				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
 				m.CID, m.Seq, m.MsgID, m.ClientMsgID, m.SenderUID, m.Type, m.Content, m.Status,
 				m.SendStatus, m.Version, m.MsgIndex, boolInt(m.Hidden), m.LocalExtra, m.EditedAt, m.CreatedAt)
 			if err != nil {
 				return fmt.Errorf("store: 插入消息 %s/%d: %w", m.CID, m.Seq, err)
+			}
+			if affected, err := result.RowsAffected(); err == nil && affected == 0 {
+				continue
 			}
 			if err := syncMessageTextIndex(ctx, tx, *m); err != nil {
 				return fmt.Errorf("store: 索引消息 %s/%d: %w", m.CID, m.Seq, err)

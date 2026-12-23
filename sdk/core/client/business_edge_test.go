@@ -88,7 +88,7 @@ func TestMarkReadNonTailAndError(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.MarkRead(context.Background(), "g:1", 3); err != nil {
+	if _, err := c.MarkRead(context.Background(), "g:1", 3); err != nil {
 		t.Fatal(err)
 	}
 	conv, _ := st.GetConversation(context.Background(), "g:1")
@@ -96,7 +96,7 @@ func TestMarkReadNonTailAndError(t *testing.T) {
 		t.Fatalf("非末尾已读映射 = %d", conv.ReadMsgIndex)
 	}
 	r.err = errors.New("rpc failed")
-	if err := c.MarkRead(context.Background(), "g:1", 4); err == nil {
+	if _, err := c.MarkRead(context.Background(), "g:1", 4); err == nil {
 		t.Fatal("已读错误应返回")
 	}
 	if _, err := c.GetConversations(context.Background(), &syncv1.SyncConversationsReq{}); err == nil {
@@ -130,7 +130,7 @@ func TestNilClientMethods(t *testing.T) {
 	if _, err := c.SendMessage(context.Background(), SendMessageReq{}); err == nil {
 		t.Fatal("nil SendMessage 应报错")
 	}
-	if err := c.MarkRead(context.Background(), "g:1", 1); err == nil {
+	if _, err := c.MarkRead(context.Background(), "g:1", 1); err == nil {
 		t.Fatal("nil MarkRead 应报错")
 	}
 	if err := c.MarkConversationReadLocally(context.Background(), "g:1"); err == nil {

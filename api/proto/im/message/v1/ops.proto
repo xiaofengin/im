@@ -111,3 +111,14 @@ message GetReadReceiptResp {
   uint32 unread_count = 2;
   repeated string read_uids = 3;  // 超过配置阈值时为空
 }
+
+// ========== 本地全文搜索（SDK 内部，不经过服务端） ==========
+message SearchLocalReq {
+  string keyword = 1;
+  string cid = 2;        // 空 = 全部会话
+  string sender_uid = 3; // 空 = 全部发送者
+  MsgType msg_type = 4;  // 0 = 全部类型
+  int64 before = 5;      // 0 = 不限时间
+  int64 after = 6;       // 0 = 不限时间
+  uint32 limit = 7;      // ≤ 50
+}

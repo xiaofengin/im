@@ -131,7 +131,7 @@ func TestSearchStatusHiddenAndClear(t *testing.T) {
 
 func TestSearchDuplicateAndBatchRollback(t *testing.T) {
 	s := prepareSearchStore(t)
-	duplicate := Message{CID: "g:1", Seq: 1, ClientMsgID: "cn", SenderUID: "u1", Type: 1,
+	duplicate := Message{CID: "g:1", Seq: 1, ClientMsgID: "different", SenderUID: "u1", Type: 1,
 		Content: textPB(t, "今天天气很好"), Status: 1, CreatedAt: 100}
 	if err := s.InsertMessages(context.Background(), []Message{duplicate}); err != nil {
 		t.Fatal(err)
