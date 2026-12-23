@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,10 @@ func discardLogger() *slog.Logger {
 
 type memberKey struct{ cid, uid string }
 type convKey struct{ uid, cid string }
+type readMsgKey struct {
+	cid string
+	seq uint64
+}
 
 type fakeStore struct {
 	mu       sync.Mutex
@@ -42,10 +47,12 @@ type fakeStore struct {
 	getConvErr    error
 	getMemberErr  error
 
-	markErr   error
-	markFn    func(ctx context.Context, in MarkReadInput) (*MarkReadResult, error)
-	markCalls []MarkReadInput
-	userSeqs  map[string]uint64
+	markErr    error
+	markFn     func(ctx context.Context, in MarkReadInput) (*MarkReadResult, error)
+	markCalls  []MarkReadInput
+	userSeqs   map[string]uint64
+	messages   map[readMsgKey]*sqlcgen.Message
+	readersErr error
 }
 
 func newFakeStore() *fakeStore {
@@ -54,6 +61,7 @@ func newFakeStore() *fakeStore {
 		members:  make(map[memberKey]*sqlcgen.ChannelMember),
 		convs:    make(map[convKey]*sqlcgen.UserConversation),
 		userSeqs: make(map[string]uint64),
+		messages: make(map[readMsgKey]*sqlcgen.Message),
 	}
 }
 
@@ -118,6 +126,51 @@ func (f *fakeStore) GetUserConversation(_ context.Context, uid, cid string) (*sq
 	}
 	cp := *c
 	return &cp, nil
+}
+
+func (f *fakeStore) MessageBySeq(_ context.Context, cid string, seq uint64) (*sqlcgen.Message, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m := f.messages[readMsgKey{cid, seq}]
+	if m == nil {
+		return nil, nil
+	}
+	cp := *m
+	return &cp, nil
+}
+
+func (f *fakeStore) CountConversationReaders(_ context.Context, cid string, seq uint64) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.readersErr != nil {
+		return 0, f.readersErr
+	}
+	var count int64
+	for _, conv := range f.convs {
+		if conv.Cid == cid && conv.LeftSeq == 0 && conv.ReadSeq >= seq {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (f *fakeStore) ListConversationReaders(_ context.Context, cid string, seq uint64, limit int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.readersErr != nil {
+		return nil, f.readersErr
+	}
+	var uids []string
+	for _, conv := range f.convs {
+		if conv.Cid == cid && conv.LeftSeq == 0 && conv.ReadSeq >= seq {
+			uids = append(uids, conv.Uid)
+		}
+	}
+	sort.Strings(uids)
+	if limit >= 0 && len(uids) > limit {
+		uids = uids[:limit]
+	}
+	return uids, nil
 }
 
 func (f *fakeStore) MarkRead(ctx context.Context, in MarkReadInput) (*MarkReadResult, error) {
@@ -278,15 +331,16 @@ func (p *fakePending) mergeCount() int {
 }
 
 type fakeTypes struct {
-	readReceipts bool
-	missing      bool
+	readReceipts      bool
+	missing           bool
+	fullPushThreshold uint32
 }
 
 func (f fakeTypes) ByConvType(ct channelv1.ConvType) (channeltype.Type, bool) {
 	if f.missing {
 		return channeltype.Type{}, false
 	}
-	return channeltype.Type{Name: "t", ConvType: ct, Enabled: true, ReadReceipts: f.readReceipts}, true
+	return channeltype.Type{Name: "t", ConvType: ct, Enabled: true, ReadReceipts: f.readReceipts, FullPushThreshold: f.fullPushThreshold}, true
 }
 
 type pubCall struct {

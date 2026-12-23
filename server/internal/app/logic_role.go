@@ -362,6 +362,9 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err := srv.Register(framev1.Cmd_CMD_MARK_READ, readSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 MARK_READ 处理器: %w", err))
 	}
+	if err := srv.Register(framev1.Cmd_CMD_GET_READ_RECEIPT, readSvc.HandleGetReadReceipt); err != nil {
+		return fail(fmt.Errorf("logic: 注册 GET_READ_RECEIPT 处理器: %w", err))
+	}
 	if err := srv.Register(framev1.Cmd_CMD_SET_CONV_SETTINGS, convSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 SET_CONV_SETTINGS 处理器: %w", err))
 	}

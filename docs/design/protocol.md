@@ -136,6 +136,8 @@ message Frame {
 
 大群读扩散：超过阈值时 worker 不逐条投递消息正文，而按 cid 合并 200ms 的瞬时 `channel.notify{cid,max_seq}`；窗口内只保留最新 max_seq，关闭时先停止消费并冲刷剩余通知。大群会话摘要的 unread_count 为 0，msg_count、已读位置和频道事件流保留，客户端通过 301 拉取完整消息。小群仍直接接收完整事件，单聊/系统通知不变。
 
+群已读回执：GET_READ_RECEIPT 仅群成员可调用，目标消息必须存在且 `read_receipts=true`。按 `left_seq=0 AND read_seq>=目标seq` 统计当前成员，已退出成员不计入；发送者发送消息时自动推进自己的已读位置。成员数不超过 `full_push_threshold`（或阈值 0）时返回按 uid 排序的 `read_uids`，超过阈值时名单为空，仅返回 read_count/unread_count。
+
 ### 4.6 用户（7xx）
 
 | cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |

@@ -22,6 +22,12 @@ type Store interface {
 	GetChannelMember(ctx context.Context, cid, uid string) (*sqlcgen.ChannelMember, error)
 	// GetUserConversation 查询用户在会话中的关系；不存在返回 (nil, nil)。
 	GetUserConversation(ctx context.Context, uid, cid string) (*sqlcgen.UserConversation, error)
+	// MessageBySeq 查询目标消息；不存在返回 (nil, nil)。
+	MessageBySeq(ctx context.Context, cid string, seq uint64) (*sqlcgen.Message, error)
+	// CountConversationReaders 统计 read_seq 不落后于目标 seq 的当前成员数。
+	CountConversationReaders(ctx context.Context, cid string, seq uint64) (int64, error)
+	// ListConversationReaders 按 uid 返回已读成员名单，最多 limit 人。
+	ListConversationReaders(ctx context.Context, cid string, seq uint64, limit int) ([]string, error)
 	// MarkRead 在一个事务内推进已读位置，并写入 conversation.read 用户事件。
 	MarkRead(ctx context.Context, in MarkReadInput) (*MarkReadResult, error)
 }
@@ -102,6 +108,33 @@ func (s *MySQLStore) GetUserConversation(ctx context.Context, uid, cid string) (
 		return nil, fmt.Errorf("read: 查询用户会话(%s, %s): %w", uid, cid, err)
 	}
 	return &uc, nil
+}
+
+func (s *MySQLStore) MessageBySeq(ctx context.Context, cid string, seq uint64) (*sqlcgen.Message, error) {
+	m, err := sqlcgen.New(s.db).GetMessageBySeq(ctx, sqlcgen.GetMessageBySeqParams{Cid: cid, Seq: seq})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read: 查询回执消息(%s, %d): %w", cid, seq, err)
+	}
+	return &m, nil
+}
+
+func (s *MySQLStore) CountConversationReaders(ctx context.Context, cid string, seq uint64) (int64, error) {
+	count, err := sqlcgen.New(s.db).CountConversationReaders(ctx, sqlcgen.CountConversationReadersParams{Cid: cid, ReadSeq: seq})
+	if err != nil {
+		return 0, fmt.Errorf("read: 统计已读成员 %s/%d: %w", cid, seq, err)
+	}
+	return count, nil
+}
+
+func (s *MySQLStore) ListConversationReaders(ctx context.Context, cid string, seq uint64, limit int) ([]string, error) {
+	uids, err := sqlcgen.New(s.db).ListConversationReaders(ctx, sqlcgen.ListConversationReadersParams{Cid: cid, ReadSeq: seq, Limit: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("read: 查询已读名单 %s/%d: %w", cid, seq, err)
+	}
+	return uids, nil
 }
 
 // MarkRead 在单个 READ COMMITTED 事务内完成：
