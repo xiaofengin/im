@@ -58,7 +58,7 @@ func (s *Service) Recall(ctx context.Context, operatorUID string, req *messagev1
 	if err != nil {
 		return nil, wrapInternal(err)
 	}
-	unlimited, err := s.canRecallWithoutLimit(ctx, ch, operatorUID)
+	unlimited, err := s.canManageGroup(ctx, ch, operatorUID)
 	if err != nil {
 		return nil, wrapInternal(err)
 	}
@@ -109,7 +109,7 @@ func (s *Service) recallWindowSec() uint32 {
 	return fallbackRecallWindowSec
 }
 
-func (s *Service) canRecallWithoutLimit(ctx context.Context, ch *sqlcgen.Channel, operatorUID string) (bool, error) {
+func (s *Service) canManageGroup(ctx context.Context, ch *sqlcgen.Channel, operatorUID string) (bool, error) {
 	if channelv1.ConvType(ch.Type) != channelv1.ConvType_CONV_TYPE_GROUP {
 		return false, nil
 	}

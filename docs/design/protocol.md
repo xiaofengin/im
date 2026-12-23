@@ -388,6 +388,8 @@ token 由业务服务器通过 REST `POST /users/{uid}/token` 签发，客户端
 
 `RECALL_MSG` 允许消息作者在 `gateway.client.recall_window_sec`（默认 120 秒，0 表示禁止本人撤回）内撤回；群主和群管理员（role 2/3）不受作者与时限限制。事务内锁消息并重复校验后将 `status` 置为 2、`content` 置空，再分配新频道 seq 写入 `message.recalled`。ACK 的 `seq` 是撤回事件的新 seq，载荷中的 `seq` 才是目标消息；撤回不改变未读统计，重复撤回返回 20007。
 
+`DELETE_MSG(scope=ALL)` 在当前 WS 权限模型中仅群主和群管理员可调用。目标 seq 去重并按升序写入响应和单个 `message.deleted` 事件；正常与已撤回消息均可删除，全部目标在一个事务内锁行复核并更新为 `status=3/content=NULL`，任一失败整批回滚。未读统计不变，在线成员实时接收，离线成员通过 301 恢复。全局 admin 的系统级权限由 P7-3 统一接入。
+
 所有内容都带 `extra`（bytes），业务扩展用，SDK 只透传。客户端遇到不认识的 type，显示「当前版本不支持此消息」，不能丢弃，也不能崩溃。
 
 群内的成员变化、改名等提示（「A 邀请 B 加入群聊」）**不是消息**，由客户端根据会话事件 110~122 生成，不计入未读。

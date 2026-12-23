@@ -311,6 +311,9 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err := srv.Register(framev1.Cmd_CMD_RECALL_MSG, msgSvc.HandleRecall); err != nil {
 		return fail(fmt.Errorf("logic: 注册 RECALL_MSG 处理器: %w", err))
 	}
+	if err := srv.Register(framev1.Cmd_CMD_DELETE_MSG, msgSvc.HandleDelete); err != nil {
+		return fail(fmt.Errorf("logic: 注册 DELETE_MSG 处理器: %w", err))
+	}
 	if err := srv.Register(framev1.Cmd_CMD_MARK_READ, readSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 MARK_READ 处理器: %w", err))
 	}

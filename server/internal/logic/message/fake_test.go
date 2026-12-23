@@ -151,6 +151,7 @@ type msgFakeDB struct {
 	failGetMessage    error
 	failEditMessage   error
 	failRecallMessage error
+	failDeleteMessage error
 }
 
 func newMsgFakeDB() *msgFakeDB {
@@ -596,6 +597,23 @@ func (c *msgFakeConn) ExecContext(ctx context.Context, query string, args []driv
 			return driver.RowsAffected(0), nil
 		}
 		m.status = 2
+		m.content = sql.NullString{}
+		m.updatedAt = argInt(args, 0)
+		return driver.RowsAffected(1), nil
+
+	case strings.Contains(q, "SET status = 3, content = NULL"):
+		if len(args) != 3 {
+			return nil, fmt.Errorf("DeleteMessageForAll 参数个数 = %d", len(args))
+		}
+		if c.db.failDeleteMessage != nil {
+			return nil, c.db.failDeleteMessage
+		}
+		key := msgKey{cid: argStr(args, 1), seq: uint64(argInt(args, 2))}
+		m := c.db.messages[key]
+		if m == nil || (m.status != 1 && m.status != 2) {
+			return driver.RowsAffected(0), nil
+		}
+		m.status = 3
 		m.content = sql.NullString{}
 		m.updatedAt = argInt(args, 0)
 		return driver.RowsAffected(1), nil
