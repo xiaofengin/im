@@ -193,9 +193,9 @@ func TestConversationCRUDAndOrdering(t *testing.T) {
 func TestMessageBatchIdempotencyAndStatus(t *testing.T) {
 	s := openTestStore(t, "alice")
 	messages := []Message{
-		{CID: "g:1", Seq: 1, MsgID: 100, ClientMsgID: "c1", SenderUID: "u1", Type: 1, Content: []byte("one"), Status: 1},
-		{CID: "g:1", Seq: 2, MsgID: 101, ClientMsgID: "c2", SenderUID: "u1", Type: 1, Content: []byte("two"), Status: 1},
-		{CID: "g:1", Seq: 0, ClientMsgID: "local", SenderUID: "u1", Type: 1, Content: []byte("pending"), Status: 1, SendStatus: 1},
+		{CID: "g:1", Seq: 1, MsgID: 100, ClientMsgID: "c1", SenderUID: "u1", Type: 1, Content: textPB(t, "one"), Status: 1},
+		{CID: "g:1", Seq: 2, MsgID: 101, ClientMsgID: "c2", SenderUID: "u1", Type: 1, Content: textPB(t, "two"), Status: 1},
+		{CID: "g:1", Seq: 0, ClientMsgID: "local", SenderUID: "u1", Type: 1, Content: textPB(t, "pending"), Status: 1, SendStatus: 1},
 	}
 	if err := s.InsertMessages(context.Background(), messages); err != nil {
 		t.Fatal(err)
@@ -208,7 +208,8 @@ func TestMessageBatchIdempotencyAndStatus(t *testing.T) {
 		t.Fatalf("消息排序 = %+v, %v", list, err)
 	}
 	got, err := s.GetMessage(nil, "g:1", 1)
-	if err != nil || string(got.Content) != "one" || got.LocalID == 0 {
+	text, _ := messageIndexText(got.Type, got.Content)
+	if err != nil || text != "one" || got.LocalID == 0 {
 		t.Fatalf("消息 = %+v, %v", got, err)
 	}
 	if err := s.SetMessageStatus(context.Background(), "g:1", 1, 2); err != nil {

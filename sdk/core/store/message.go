@@ -29,6 +29,9 @@ func (s *Store) InsertMessages(ctx context.Context, messages []Message) error {
 			if err != nil {
 				return fmt.Errorf("store: 插入消息 %s/%d: %w", m.CID, m.Seq, err)
 			}
+			if err := syncMessageTextIndex(ctx, tx, *m); err != nil {
+				return fmt.Errorf("store: 索引消息 %s/%d: %w", m.CID, m.Seq, err)
+			}
 		}
 		return nil
 	})
@@ -82,6 +85,12 @@ func (s *Store) SetMessageStatus(ctx context.Context, cid string, seq uint64, st
 		_, err := tx.ExecContext(ctx, `UPDATE messages SET status=?,content=CASE WHEN ?=1 THEN content ELSE NULL END WHERE cid=? AND seq=?`, status, status, cid, seq)
 		if err != nil {
 			return fmt.Errorf("store: 更新消息状态 %s/%d: %w", cid, seq, err)
+		}
+		if status != 1 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM messages_fts WHERE local_id IN
+				(SELECT local_id FROM messages WHERE cid=? AND seq=?)`, cid, seq); err != nil {
+				return fmt.Errorf("store: 清理消息索引 %s/%d: %w", cid, seq, err)
+			}
 		}
 		return nil
 	})
