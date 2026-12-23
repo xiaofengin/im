@@ -84,8 +84,12 @@ func TestBuiltinTypes(t *testing.T) {
 		if got.MaxMembers != w.max {
 			t.Errorf("%s.MaxMembers = %d, want %d", w.name, got.MaxMembers, w.max)
 		}
-		if got.FullPushThreshold != 1000 {
-			t.Errorf("%s.FullPushThreshold = %d, want 1000", w.name, got.FullPushThreshold)
+		wantThreshold := uint32(1000)
+		if w.name == channeltype.Group {
+			wantThreshold = 500
+		}
+		if got.FullPushThreshold != wantThreshold {
+			t.Errorf("%s.FullPushThreshold = %d, want %d", w.name, got.FullPushThreshold, wantThreshold)
 		}
 		if got.AllowUserSend != w.userSend {
 			t.Errorf("%s.AllowUserSend = %v, want %v", w.name, got.AllowUserSend, w.userSend)
@@ -277,7 +281,7 @@ func TestHotReloadWithConfigStore(t *testing.T) {
 	if g.MaxMembers != 800 || g.Enabled {
 		t.Errorf("热更新后 group = %+v, want max=800 enabled=false", g)
 	}
-	if g.FullPushThreshold != 1000 || !g.AllowUserSend {
+	if g.FullPushThreshold != 500 || !g.AllowUserSend {
 		t.Errorf("热更新未涉及的字段应沿用上次值: %+v", g)
 	}
 	if r.Snapshot() == snap1 {

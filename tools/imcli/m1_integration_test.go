@@ -54,6 +54,10 @@ type m1Env struct {
 }
 
 func newM1Env(t *testing.T) *m1Env {
+	return newM1EnvConfig(t, nil)
+}
+
+func newM1EnvConfig(t *testing.T, mutate func(*config.Config)) *m1Env {
 	t.Helper()
 	if os.Getenv("IM_TEST_INTEGRATION") != "1" {
 		t.Skip("设置 IM_TEST_INTEGRATION=1 并先执行 make dev-up")
@@ -70,6 +74,9 @@ func newM1Env(t *testing.T) *m1Env {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	cfg := config.Default()
+	if mutate != nil {
+		mutate(cfg)
+	}
 	cfg.MySQL.DSN = dsn
 	cfg.JWT.PrivateKey = filepath.Join(root, "deploy", "dev", "keys", "jwt_private.pem")
 	cfg.JWT.PublicKey = filepath.Join(root, "deploy", "dev", "keys", "jwt_public.pem")

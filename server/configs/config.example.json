@@ -141,7 +141,7 @@
       "edit_window_sec": 900,
       "custom_edit_enabled": false,
       "text_max_len": 5000,
-      "group_full_push_threshold": 1000
+      "group_full_push_threshold": 500
     }
   },
   "logic": {
@@ -162,7 +162,7 @@
     "group": {
       "enabled": true,
       "max_members": 500,
-      "full_push_threshold": 1000,
+      "full_push_threshold": 500,
       "allow_user_send": true,
       "read_receipts": true
     },

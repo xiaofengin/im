@@ -276,6 +276,7 @@ func (s *Service) publishAsync(ctx context.Context, ch *sqlcgen.Channel, senderU
 		return
 	}
 	base := context.WithoutCancel(ctx)
+	asyncOnly := s.kafka != nil && s.largeGroup(ch)
 	go func() {
 		fctx, cancel := context.WithTimeout(base, fanoutTimeout)
 		defer cancel()
@@ -285,7 +286,7 @@ func (s *Service) publishAsync(ctx context.Context, ch *sqlcgen.Channel, senderU
 					"cid", ch.Cid, "event_type", event.GetType(), "err", err)
 			}
 		}
-		if s.pub == nil {
+		if asyncOnly || s.pub == nil {
 			return
 		}
 		recipients, err := s.recipients(fctx, ch, senderUID)
@@ -318,6 +319,14 @@ func (s *Service) publishUserAsync(ctx context.Context, uid string, event *event
 			_ = s.pub.PublishEvent(fctx, []string{uid}, event)
 		}
 	}()
+}
+
+func (s *Service) largeGroup(ch *sqlcgen.Channel) bool {
+	if channelv1.ConvType(ch.Type) != channelv1.ConvType_CONV_TYPE_GROUP || s.types == nil {
+		return false
+	}
+	typ, ok := s.types.ByConvType(channelv1.ConvType_CONV_TYPE_GROUP)
+	return ok && typ.FullPushThreshold > 0 && ch.MemberCount > int32(typ.FullPushThreshold)
 }
 
 // recipients 返回应接收该频道事件的成员 uid（含发送者本人的其他在线设备）。

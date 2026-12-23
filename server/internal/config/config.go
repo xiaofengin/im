@@ -366,7 +366,7 @@ type GatewayClientConfig struct {
 	EditWindowSec          uint32 `json:"edit_window_sec"`           // 编辑时限，默认 900s；0=禁止编辑
 	CustomEditEnabled      bool   `json:"custom_edit_enabled"`       // 是否允许编辑自定义消息，默认 false
 	TextMaxLen             uint32 `json:"text_max_len"`              // 文本消息最大长度（字符），默认 5000
-	GroupFullPushThreshold uint32 `json:"group_full_push_threshold"` // 群成员超过则改发 channel.notify，默认 1000
+	GroupFullPushThreshold uint32 `json:"group_full_push_threshold"` // 群成员超过则改发 channel.notify 或 Kafka worker，默认 500
 }
 
 // Default 返回默认配置。加载文件时在其基础上覆盖。
@@ -478,7 +478,7 @@ func Default() *Config {
 				EditWindowSec:          900,
 				CustomEditEnabled:      false,
 				TextMaxLen:             5000,
-				GroupFullPushThreshold: 1000,
+				GroupFullPushThreshold: 500,
 			},
 		},
 		Logic: LogicConfig{
@@ -497,7 +497,7 @@ func Default() *Config {
 			Group: ChannelTypeConfig{
 				Enabled:           true,
 				MaxMembers:        500,
-				FullPushThreshold: 1000,
+				FullPushThreshold: 500,
 				AllowUserSend:     true,
 				ReadReceipts:      true,
 			},

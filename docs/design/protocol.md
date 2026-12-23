@@ -132,6 +132,8 @@ message Frame {
 
 角色与禁言：SET_MEMBER_ROLE 仅群主可把普通成员与管理员（role 1/2）互相调整，不能修改群主角色；MUTE_MEMBER 要求管理权限，管理员只能禁言普通成员，群主可禁言管理员，禁止禁言自己或群主，`duration_sec=0` 解除禁言，其他正数计算 `muted_until=now+duration*1000`。每次实际角色变化写 `member.updated`(122)。MUTE_ALL 由群主/管理员切换，写 `channel.updated.mute_all`(111)。重复角色或禁言设置保持幂等，不消耗频道 seq；禁言与全员禁言的发送检查在 P7-5 统一接入。
 
+群写扩散：`full_push_threshold` 默认 500 且可配置，成员数不超过阈值时直接 fanout，超过阈值时只写 `im.channel.events`，不在线直推。Logic 内嵌 `im-fanout-worker` 消费组，解码完整事件并只处理超过阈值的群消息操作（101～104），按当前成员查路由后扩散；小群、非群事件及其他管理事件即使出现在 topic 也跳过，避免双路径重复。记录处理成功后才提交位点，坏 protobuf 记录记录日志并跳过，处理失败不提交，停止时取消并关闭消费者。离线消息仍以 301 为可靠恢复来源。
+
 ### 4.6 用户（7xx）
 
 | cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |

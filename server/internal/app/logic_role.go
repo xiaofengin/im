@@ -50,6 +50,7 @@ type logicRole struct {
 	pool    *downlink.ClientPool
 	readSvc *readpkg.Service
 	kafka   *kafkastore.Producer
+	worker  *fanout.EventWorker
 	watchWG sync.WaitGroup
 	started bool
 	stopped bool
@@ -297,6 +298,18 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err != nil {
 		return fail(err)
 	}
+	consumer, err := kafkastore.NewConsumer(kafkastore.ConsumerOptions{
+		Brokers: conf.Kafka.Brokers, GroupID: "im-fanout-worker", Logger: log,
+	})
+	if err != nil {
+		return fail(err)
+	}
+	worker, err := fanout.NewEventWorker(consumer, msgStore, publisher, types)
+	if err != nil {
+		consumer.Close()
+		return fail(err)
+	}
+	closers = append(closers, worker.Close)
 
 	reg, err := discovery.NewRegistry(etcdCli, discovery.RegistryOptions{
 		Prefix: conf.Etcd.Prefix,
@@ -375,7 +388,14 @@ func (r *logicRole) Start(ctx context.Context) error {
 	r.pool = pool
 	r.readSvc = readSvc
 	r.kafka = kafkaProducer
+	r.worker = worker
 	r.started = true
+
+	go func() {
+		if err := worker.Run(lifeCtx); err != nil {
+			r.reportFatal(fmt.Errorf("logic: fanout worker 退出: %w", err))
+		}
+	}()
 
 	go func() {
 		select {
@@ -410,6 +430,9 @@ func (r *logicRole) Stop(ctx context.Context) error {
 	}
 	if r.cancel != nil {
 		r.cancel()
+	}
+	if r.worker != nil {
+		r.worker.Close()
 	}
 	r.watchWG.Wait()
 	var errs []error
