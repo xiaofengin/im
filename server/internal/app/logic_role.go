@@ -252,7 +252,7 @@ func (r *logicRole) Start(ctx context.Context) error {
 	}
 	groupSvc, err := grouppkg.New(grouppkg.Options{
 		Store: groupStore, IDs: node, Types: types,
-		Publisher: publisher, Kafka: kafkaProducer, Logger: log,
+		Publisher: publisher, Kafka: kafkaProducer, UserKafka: kafkaProducer, Logger: log,
 	})
 	if err != nil {
 		return fail(err)
@@ -335,6 +335,9 @@ func (r *logicRole) Start(ctx context.Context) error {
 		framev1.Cmd_CMD_UPDATE_GROUP:   groupSvc.HandleUpdateGroup,
 		framev1.Cmd_CMD_DISMISS_GROUP:  groupSvc.HandleDismissGroup,
 		framev1.Cmd_CMD_TRANSFER_GROUP: groupSvc.HandleTransferGroup,
+		framev1.Cmd_CMD_ADD_MEMBERS:    groupSvc.HandleAddMembers,
+		framev1.Cmd_CMD_REMOVE_MEMBERS: groupSvc.HandleRemoveMembers,
+		framev1.Cmd_CMD_QUIT_GROUP:     groupSvc.HandleQuitGroup,
 	} {
 		if err := srv.Register(cmd, h); err != nil {
 			return fail(fmt.Errorf("logic: 注册群管理处理器 %v: %w", cmd, err))

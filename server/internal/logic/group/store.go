@@ -26,6 +26,8 @@ type Store interface {
 	UpdateGroup(ctx context.Context, in UpdateInput) (*EventResult, error)
 	DismissGroup(ctx context.Context, in AdminInput) (*EventResult, error)
 	TransferGroup(ctx context.Context, in TransferInput) (*EventResult, error)
+	AddMembers(ctx context.Context, in AddMembersInput) (*AddMembersResult, error)
+	RemoveMember(ctx context.Context, in RemoveMemberInput) (*RemoveMemberResult, error)
 }
 
 type CreateInput struct {
@@ -75,6 +77,33 @@ type TransferInput struct {
 
 type EventResult struct {
 	Event *eventv1.Event
+}
+
+type AddMembersInput struct {
+	CID         string
+	OperatorUID string
+	UIDs        []string
+	Now         int64
+}
+
+type AddMembersResult struct {
+	AddedUIDs  []string
+	FailedUIDs []string
+	Event      *eventv1.Event
+}
+
+type RemoveMemberInput struct {
+	CID         string
+	OperatorUID string
+	TargetUIDs  []string
+	Reason      uint32
+	Now         int64
+}
+
+type RemoveMemberResult struct {
+	ChannelEvent *eventv1.Event
+	UserEvents   []*eventv1.Event
+	TargetUIDs   []string
 }
 
 type MySQLStore struct {
@@ -198,14 +227,14 @@ func (s *MySQLStore) CreateGroup(ctx context.Context, in CreateInput) (*CreateRe
 	members := &eventv1.MembersAdded{Members: []*channelv1.GroupMember{{
 		Uid: in.OwnerUID, Role: 3, InviterUid: in.OwnerUID, JoinedAt: in.Now,
 	}}}
-	if err := addMember(ctx, q, in.CID, in.OwnerUID, in.OwnerUID, 3, createdSeq, in.Now); err != nil {
+	if err := addMember(ctx, q, in.CID, in.OwnerUID, in.OwnerUID, 3, createdSeq, 0, in.Now); err != nil {
 		return nil, err
 	}
 	for _, uid := range in.MemberUIDs {
 		members.Members = append(members.Members, &channelv1.GroupMember{
 			Uid: uid, Role: 1, InviterUid: in.OwnerUID, JoinedAt: in.Now,
 		})
-		if err := addMember(ctx, q, in.CID, in.OwnerUID, uid, 1, memberSeq, in.Now); err != nil {
+		if err := addMember(ctx, q, in.CID, in.OwnerUID, uid, 1, memberSeq, 0, in.Now); err != nil {
 			return nil, err
 		}
 	}
@@ -227,14 +256,15 @@ func (s *MySQLStore) CreateGroup(ctx context.Context, in CreateInput) (*CreateRe
 	return &CreateResult{Created: true, Channel: ch, Events: []*eventv1.Event{created, added}}, nil
 }
 
-func addMember(ctx context.Context, q *sqlcgen.Queries, cid, inviter, uid string, role int8, joinedSeq uint64, now int64) error {
+func addMember(ctx context.Context, q *sqlcgen.Queries, cid, inviter, uid string, role int8, joinedSeq, msgCount uint64, now int64) error {
 	if err := q.AddChannelMember(ctx, sqlcgen.AddChannelMemberParams{
 		Cid: cid, Uid: uid, Role: role, InviterUid: inviter, JoinedSeq: joinedSeq, JoinedAt: now,
 	}); err != nil {
 		return fmt.Errorf("group: 添加群成员 %s: %w", uid, err)
 	}
 	if err := q.UpsertUserConversation(ctx, sqlcgen.UpsertUserConversationParams{
-		Uid: uid, Cid: cid, ConvType: 2, JoinedSeq: joinedSeq, CreatedAt: now, UpdatedAt: now,
+		Uid: uid, Cid: cid, ConvType: 2, JoinedSeq: joinedSeq,
+		ReadSeq: joinedSeq, ReadMsgIndex: msgCount, CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		return fmt.Errorf("group: 写入成员会话 %s: %w", uid, err)
 	}

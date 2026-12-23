@@ -64,6 +64,12 @@ func (fakeStore) DismissGroup(context.Context, AdminInput) (*EventResult, error)
 func (fakeStore) TransferGroup(context.Context, TransferInput) (*EventResult, error) {
 	return &EventResult{}, nil
 }
+func (fakeStore) AddMembers(context.Context, AddMembersInput) (*AddMembersResult, error) {
+	return &AddMembersResult{}, nil
+}
+func (fakeStore) RemoveMember(context.Context, RemoveMemberInput) (*RemoveMemberResult, error) {
+	return &RemoveMemberResult{}, nil
+}
 
 func newTestService(t *testing.T) (*Service, *fakeIDs) {
 	t.Helper()

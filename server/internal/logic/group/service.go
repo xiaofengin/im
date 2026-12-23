@@ -48,24 +48,30 @@ type ChannelEventProducer interface {
 	PublishChannelEvent(ctx context.Context, event *eventv1.Event) error
 }
 
+type UserEventProducer interface {
+	PublishUserEvent(ctx context.Context, uid string, event *eventv1.Event) error
+}
+
 type Options struct {
 	Store     Store
 	IDs       IDGenerator
 	Types     TypeProvider
 	Publisher EventPublisher
 	Kafka     ChannelEventProducer
+	UserKafka UserEventProducer
 	Logger    *slog.Logger
 	Clock     func() time.Time
 }
 
 type Service struct {
-	store Store
-	ids   IDGenerator
-	types TypeProvider
-	pub   EventPublisher
-	kafka ChannelEventProducer
-	log   *slog.Logger
-	clock func() time.Time
+	store     Store
+	ids       IDGenerator
+	types     TypeProvider
+	pub       EventPublisher
+	kafka     ChannelEventProducer
+	userKafka UserEventProducer
+	log       *slog.Logger
+	clock     func() time.Time
 }
 
 func New(opts Options) (*Service, error) {
@@ -87,7 +93,7 @@ func New(opts Options) (*Service, error) {
 		log = slog.Default()
 	}
 	return &Service{store: opts.Store, ids: opts.IDs, types: opts.Types, pub: opts.Publisher,
-		kafka: opts.Kafka, log: log, clock: clock}, nil
+		kafka: opts.Kafka, userKafka: opts.UserKafka, log: log, clock: clock}, nil
 }
 
 func (s *Service) HandleCreateGroup(ctx context.Context, req *logic.Request) (proto.Message, error) {
