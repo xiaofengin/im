@@ -283,6 +283,19 @@ services:
       - "4318:4318"    # OTLP HTTP
     profiles: ["observability"]
 
+  # Toxiproxy（弱网验收，默认不启动）
+  # 用法：make dev-weak-up && make test-weak-network
+  # 监听 18080（业务代理）与 8474（控制 API），由验收脚本配置代理和 toxic。
+  toxiproxy:
+    image: shopify/toxiproxy:2.12.0
+    container_name: im-toxiproxy
+    restart: unless-stopped
+    command: ["-host=0.0.0.0", "-port=8474"]
+    ports:
+      - "8474:8474"
+      - "18080:18080"
+    profiles: ["weaknet"]
+
 volumes:
   mysql-data:
   redis-data:

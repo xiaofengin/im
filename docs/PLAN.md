@@ -49,7 +49,7 @@
 | D3 | 消息队列 | Kafka（单机形态用单节点 KRaft） | ✅ 默认 |
 | D4 | 对象存储 | 云 OSS / S3；单机形态和开发环境用 MinIO | ✅ 默认 |
 | D5 | 搜索 | **不做云端搜索**，只做本地全文搜索（SQLite FTS5） | ✅ 已修改 |
-| D6 | SDK 本地数据库 | `modernc.org/sqlite`（纯 Go，自带 FTS5） | ✅ 默认 |
+| D6 | SDK 本地数据库 | 桌面与测试默认 `modernc.org/sqlite`（纯 Go）；移动端为控制包体使用 `github.com/mattn/go-sqlite3`（CGO），均启用 SQLite FTS5 | ✅ 已修改 |
 | D7 | 客户端最低版本 | iOS 13 / Android 7.0（API 24）/ Flutter 3.22 | ✅ 默认 |
 | D8 | 多端登录策略 | **按端类型配置同时在线数量**：mobile（手机、Pad）/ pc / web，默认 mobile=1、pc=1、web=3；超出时踢掉该类中最早登录的设备（可配置为拒绝新登录）；配置可热更新 | ✅ 已修改 |
 | D9 | 消息保存期限 | **可配置，默认 1 年**；可按频道类型单独设置；过期数据由定时任务清理。见 §6.4 | ✅ 已修改 |
@@ -150,7 +150,7 @@
 |---|---|
 | Go Core | Go 1.26 + `golang.org/x/mobile`（gomobile bind） |
 | WebSocket | `github.com/coder/websocket` |
-| 本地数据库 | `modernc.org/sqlite`（见 D6） |
+| 本地数据库 | 桌面/测试：`modernc.org/sqlite`；移动端：`github.com/mattn/go-sqlite3`（见 D6） |
 | iOS 封装 | Swift 5.9+，分发：Swift Package Manager（binaryTarget）+ CocoaPods |
 | Android 封装 | Kotlin 1.9+，协程 + Flow，分发：Maven（私有仓库） |
 | Flutter 插件 | Dart 3，平台通道用 `pigeon` 生成类型安全代码 |

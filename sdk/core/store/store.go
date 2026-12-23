@@ -14,8 +14,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 const schemaVersion = 1
@@ -45,9 +43,9 @@ func Open(ctx context.Context, dataDir, uid string) (*Store, error) {
 	path := filepath.Join(dir, "im.db")
 	dsn := (&url.URL{
 		Scheme: "file", Path: path,
-		RawQuery: "_pragma=journal_mode%3dWAL&_pragma=busy_timeout%3d5000&_pragma=foreign_keys%3dON&_pragma=synchronous%3dNORMAL",
+		RawQuery: driverQuery,
 	}).String()
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open(driverName, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: 打开 SQLite: %w", err)
 	}

@@ -34,6 +34,10 @@ help: ## 显示全部可用目标
 dev-up: ## 启动本地依赖（MySQL/Redis/Kafka/etcd/MinIO）
 	$(COMPOSE) up -d --wait $(DEV_SERVICES)
 
+.PHONY: dev-weak-up
+dev-weak-up: ## 启动弱网验收基础依赖（MySQL/Redis/Kafka/etcd）
+	$(COMPOSE) up -d --wait mysql redis kafka etcd
+
 .PHONY: dev-up-obs
 dev-up-obs: dev-up ## 启动全部依赖，含 Prometheus/Grafana/Jaeger
 	$(COMPOSE) up -d --wait --profile observability
@@ -72,6 +76,10 @@ build-imcli: ## 编译临时命令行调试客户端 imcli 到 bin/
 	cd $(ROOT)/tools/imcli && CGO_ENABLED=0 go build -trimpath -o $(BIN_DIR)/imcli .
 	@echo "已生成 $(BIN_DIR)/imcli"
 
+.PHONY: build-mobile
+build-mobile: ## 构建 iOS/Android SDK 并检查逐架构包体（每架构 ≤12MiB）
+	bash $(ROOT)/scripts/build-mobile.sh
+
 .PHONY: test
 test: ## 单元测试（含 -race）
 	cd $(SERVER_DIR) && go test -race -count=1 ./...
@@ -107,7 +115,11 @@ tidy: ## 整理依赖（server 与 sdk/core）
 
 .PHONY: clean
 clean: ## 清理构建产物
-	rm -rf $(BIN_DIR) $(ROOT)/dist
+	rm -rf $(BIN_DIR) $(ROOT)/dist $(ROOT)/sdk/bin
+
+.PHONY: test-weak-network
+test-weak-network: ## Toxiproxy 弱网下运行 M1 集成测试
+	bash $(ROOT)/scripts/test-weak-network.sh
 
 # ---------- 协议与数据 ----------
 

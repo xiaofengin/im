@@ -46,7 +46,7 @@ type m1Env struct {
 	keys    *auth.Keys
 	db      *sql.DB
 	channel *channel.Service
-	wsAddr  string
+	wsURL   string
 	uidBase string
 	log     *slog.Logger
 	done    chan error
@@ -80,6 +80,9 @@ func newM1Env(t *testing.T) *m1Env {
 	cfg.Observability.Metrics.Enabled = false
 
 	addresses := m1FreeAddresses(t, 3)
+	if port := os.Getenv("IM_M1_WS_PORT"); port != "" {
+		addresses[2] = "127.0.0.1:" + port
+	}
 	cfg.Logic.Listen = addresses[0]
 	cfg.Logic.Advertise = addresses[0]
 	cfg.Gateway.Listen.GRPC = addresses[1]
@@ -137,9 +140,13 @@ func newM1Env(t *testing.T) *m1Env {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	wsURL := os.Getenv("IM_M1_WS_URL")
+	if wsURL == "" {
+		wsURL = "ws://" + addresses[2] + "/ws"
+	}
 	env := &m1Env{
 		cfg: cfg, keys: keys, db: db, channel: channelSvc,
-		wsAddr: addresses[2], uidBase: fmt.Sprintf("m1%d", time.Now().UnixNano()),
+		wsURL: wsURL, uidBase: fmt.Sprintf("m1%d", time.Now().UnixNano()),
 		log: log, done: make(chan error, 1), cancel: cancel,
 	}
 	go func() {
@@ -209,7 +216,7 @@ func (e *m1Env) dial(t *testing.T, uid, deviceID string, platform commonv1.Platf
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		c, err := client.Dial(ctx, client.Config{
-			URL: "ws://" + e.wsAddr + "/ws", Token: token, DeviceID: deviceID,
+			URL: e.wsURL, Token: token, DeviceID: deviceID,
 			Platform: platform, RequestTimeout: 5 * time.Second, DialTimeout: 2 * time.Second,
 			Logger: e.log,
 		})
