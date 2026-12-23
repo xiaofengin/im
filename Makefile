@@ -75,6 +75,7 @@ build-imcli: ## 编译临时命令行调试客户端 imcli 到 bin/
 .PHONY: test
 test: ## 单元测试（含 -race）
 	cd $(SERVER_DIR) && go test -race -count=1 ./...
+	cd $(SDK_DIR) && go test -race -count=1 ./...
 
 .PHONY: test-integration
 test-integration: ## 集成测试（需要先 make dev-up）
@@ -92,6 +93,7 @@ lint: ## 静态检查（golangci-lint）
 .PHONY: vet
 vet: ## go vet
 	cd $(SERVER_DIR) && go vet ./...
+	cd $(SDK_DIR) && go vet ./...
 
 .PHONY: fmt
 fmt: ## 格式化代码

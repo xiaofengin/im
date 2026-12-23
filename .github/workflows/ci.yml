@@ -29,9 +29,13 @@ jobs:
         run: |
           cd server
           test -z "$(gofmt -l ./cmd ./internal ./pkg ./migrations)" || (echo "以下文件未格式化："; gofmt -l ./cmd ./internal ./pkg ./migrations; exit 1)
+          cd ../sdk/core
+          test -z "$(gofmt -l .)" || (echo "以下 SDK 文件未格式化："; gofmt -l .; exit 1)
 
       - name: go vet
-        run: cd server && go vet ./...
+        run: |
+          cd server && go vet ./...
+          cd ../sdk/core && go vet ./...
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v7
@@ -71,13 +75,19 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: server/go.mod
+          cache-dependency-path: |
+            server/go.mod
+            sdk/core/go.mod
 
       - name: Unit tests
         run: cd server && go test -race -count=1 -coverprofile=coverage.out ./...
 
       - name: Coverage summary
         run: cd server && go tool cover -func=coverage.out | tail -1
+
+      - name: SDK Core unit tests
+        run: go test -race -count=1 -coverprofile=coverage.out ./...
+        working-directory: sdk/core
 
   build:
     name: Build

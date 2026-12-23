@@ -84,3 +84,9 @@
 - [x] 两个 imcli 单聊收发：ACK、已读、未读数正确；相同 client_msg_id 重发返回同一 ACK，数据库仅一条消息。
 - [x] 一方断网期间对方发送 100 条：恢复后按 seq 1–100 全部收到、文本一致、无重复；重复同步输出 0 条重复消息。
 - [x] 同一账号两台设备（iOS + Windows）在线：消息双向同步，手机已读生成 conversation.read 同步 PC，并向对方推送 peer.read。
+
+## P4 Go Core SDK
+
+| 编号 | 任务 | 状态 | 提交 | 备注 |
+|---|---|---|---|---|
+| P4-1 | `transport`：拨号、分段超时（TCP 5s / TLS 5s / 鉴权 5s）、关闭码解析 | 完成 | | `sdk/core/transport`：`Dialer` 独立设置 TCP/TLS/HTTP 握手超时，默认各 5s（ws/wss 总拨号上限默认 10s/15s），`AuthTimeout()` 供 P4-2 使用；TLS 最低 1.2，HTTPHeader/TLSConfig 防外部修改，固定 subprotocol `im.v1`、禁用 permessage-deflate。`WSConn` 二进制读写（写锁串行化）、2MB 读上限，Text/超大帧回 4007，支持 Close/CloseNow。`CloseError` 覆盖协议全部关闭码，无关闭帧映射 1006，保留 context 取消/超时；重连策略留 P4-5。真实 WS/TLS 测试覆盖握手参数、收发、TLS、Text/读上限、HTTP/TLS 握手超时、非法配置和关闭错误，覆盖率 94.3%，race×3 通过。根 Makefile 与 CI 增加 SDK Core 测试/vet/gofmt；`make test`、`make vet`、`make build`、`make build-imcli` 通过 |

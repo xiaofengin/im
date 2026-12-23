@@ -17,7 +17,7 @@
 //	event/       事件总线
 //	logx/        本地日志
 //
-// 本文件在 P0 阶段只用于占位，保证模块可构建。
+// 各能力包按 P4 任务逐步实现。
 package core
 
 // Version 是 SDK 版本，构建时可用 -ldflags 覆盖。
