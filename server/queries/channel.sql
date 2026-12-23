@@ -28,6 +28,23 @@ SELECT cid, type, name, avatar, notice, extra, owner_uid, member_count, max_memb
 FROM channels
 WHERE cid = ?;
 
+-- name: GetGroupByCreateReq :one
+-- 建群幂等查询：同一创建者的 create_req_id 只对应一个群。
+SELECT cid, type, name, avatar, notice, extra, owner_uid, member_count, max_members,
+       mute_all, invite_mode, status, max_seq, min_seq, msg_count, last_msg_seq,
+       last_msg_at, create_req_id, created_at, updated_at
+FROM channels
+WHERE owner_uid = ? AND create_req_id = ?;
+
+-- name: GetChannelForUpdate :one
+-- 群管理事务锁定频道，复核状态和角色后再写事件。
+SELECT cid, type, name, avatar, notice, extra, owner_uid, member_count, max_members,
+       mute_all, invite_mode, status, max_seq, min_seq, msg_count, last_msg_seq,
+       last_msg_at, create_req_id, created_at, updated_at
+FROM channels
+WHERE cid = ?
+FOR UPDATE;
+
 -- name: GetChannels :many
 SELECT cid, type, name, avatar, notice, extra, owner_uid, member_count, max_members,
        mute_all, invite_mode, status, max_seq, min_seq, msg_count, last_msg_seq,

@@ -126,6 +126,8 @@ message Frame {
 | 520 | GET_GROUP | C→S | `GetGroupReq` | `GroupInfo` | user（成员） | 群资料 |
 | 521 | GET_MEMBERS | C→S | `GetMembersReq` | `GetMembersResp` | user（成员） | 分页拉取全部成员；之后靠成员事件增量更新 |
 
+群管理事务语义：CREATE_GROUP 使用 Snowflake 生成 `g:{id}`，非空 `create_req_id` 与创建者组成唯一幂等键，重复请求返回原群且不重复写事件；空值使用 NULL，可连续创建多个群。建群先写 seq=1 的 `channel.created`，再写 seq=2 的 `member.added`（含群主和去重后的初始成员），同步创建成员会话关系，初始人数不得超过频道类型上限。UPDATE_GROUP 仅群主/群管理员可操作，只写实际变化字段，空更新不分配 seq。TRANSFER_GROUP 仅群主可操作，目标必须是群成员，事务内同时更新 channels.owner_uid、原群主 role=1、新群主 role=3。DISMISS_GROUP 仅群主可操作，锁频道后先分配/写入解散事件，再更新 status=2 并提交；重复解散返回 30003，解散后禁止发送消息。所有事件写入 im.channel.events 并推送给群成员，离线通过 301 恢复。
+
 ### 4.6 用户（7xx）
 
 | cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |

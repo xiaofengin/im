@@ -246,6 +246,44 @@ func (q *Queries) GetChannel(ctx context.Context, cid string) (Channel, error) {
 	return i, err
 }
 
+const getChannelForUpdate = `-- name: GetChannelForUpdate :one
+SELECT cid, type, name, avatar, notice, extra, owner_uid, member_count, max_members,
+       mute_all, invite_mode, status, max_seq, min_seq, msg_count, last_msg_seq,
+       last_msg_at, create_req_id, created_at, updated_at
+FROM channels
+WHERE cid = ?
+FOR UPDATE
+`
+
+// 群管理事务锁定频道，复核状态和角色后再写事件。
+func (q *Queries) GetChannelForUpdate(ctx context.Context, cid string) (Channel, error) {
+	row := q.db.QueryRowContext(ctx, getChannelForUpdate, cid)
+	var i Channel
+	err := row.Scan(
+		&i.Cid,
+		&i.Type,
+		&i.Name,
+		&i.Avatar,
+		&i.Notice,
+		&i.Extra,
+		&i.OwnerUid,
+		&i.MemberCount,
+		&i.MaxMembers,
+		&i.MuteAll,
+		&i.InviteMode,
+		&i.Status,
+		&i.MaxSeq,
+		&i.MinSeq,
+		&i.MsgCount,
+		&i.LastMsgSeq,
+		&i.LastMsgAt,
+		&i.CreateReqID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getChannelMember = `-- name: GetChannelMember :one
 SELECT cid, uid, role, muted_until, inviter_uid, joined_seq, joined_at
 FROM channel_members
@@ -332,6 +370,48 @@ func (q *Queries) GetChannels(ctx context.Context, cids []string) ([]Channel, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const getGroupByCreateReq = `-- name: GetGroupByCreateReq :one
+SELECT cid, type, name, avatar, notice, extra, owner_uid, member_count, max_members,
+       mute_all, invite_mode, status, max_seq, min_seq, msg_count, last_msg_seq,
+       last_msg_at, create_req_id, created_at, updated_at
+FROM channels
+WHERE owner_uid = ? AND create_req_id = ?
+`
+
+type GetGroupByCreateReqParams struct {
+	OwnerUid    string
+	CreateReqID sql.NullString
+}
+
+// 建群幂等查询：同一创建者的 create_req_id 只对应一个群。
+func (q *Queries) GetGroupByCreateReq(ctx context.Context, arg GetGroupByCreateReqParams) (Channel, error) {
+	row := q.db.QueryRowContext(ctx, getGroupByCreateReq, arg.OwnerUid, arg.CreateReqID)
+	var i Channel
+	err := row.Scan(
+		&i.Cid,
+		&i.Type,
+		&i.Name,
+		&i.Avatar,
+		&i.Notice,
+		&i.Extra,
+		&i.OwnerUid,
+		&i.MemberCount,
+		&i.MaxMembers,
+		&i.MuteAll,
+		&i.InviteMode,
+		&i.Status,
+		&i.MaxSeq,
+		&i.MinSeq,
+		&i.MsgCount,
+		&i.LastMsgSeq,
+		&i.LastMsgAt,
+		&i.CreateReqID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const lastInsertID = `-- name: LastInsertID :one

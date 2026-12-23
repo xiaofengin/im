@@ -24,6 +24,7 @@ import (
 	"github.com/xiaofeng/im/server/internal/logic/channeltype"
 	conversationpkg "github.com/xiaofeng/im/server/internal/logic/conversation"
 	"github.com/xiaofeng/im/server/internal/logic/fanout"
+	grouppkg "github.com/xiaofeng/im/server/internal/logic/group"
 	messagepkg "github.com/xiaofeng/im/server/internal/logic/message"
 	readpkg "github.com/xiaofeng/im/server/internal/logic/read"
 	"github.com/xiaofeng/im/server/internal/logic/seqgen"
@@ -245,6 +246,17 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err != nil {
 		return fail(err)
 	}
+	groupStore, err := grouppkg.NewMySQLStore(db, seqgen.New())
+	if err != nil {
+		return fail(err)
+	}
+	groupSvc, err := grouppkg.New(grouppkg.Options{
+		Store: groupStore, IDs: node, Types: types,
+		Publisher: publisher, Kafka: kafkaProducer, Logger: log,
+	})
+	if err != nil {
+		return fail(err)
+	}
 	readStore, err := readpkg.NewMySQLStore(db, seqgen.New())
 	if err != nil {
 		return fail(err)
@@ -317,6 +329,16 @@ func (r *logicRole) Start(ctx context.Context) error {
 	}
 	if err := srv.Register(framev1.Cmd_CMD_CLEAR_HISTORY, msgSvc.HandleClearHistory); err != nil {
 		return fail(fmt.Errorf("logic: 注册 CLEAR_HISTORY 处理器: %w", err))
+	}
+	for cmd, h := range map[framev1.Cmd]logicpkg.Handler{
+		framev1.Cmd_CMD_CREATE_GROUP:   groupSvc.HandleCreateGroup,
+		framev1.Cmd_CMD_UPDATE_GROUP:   groupSvc.HandleUpdateGroup,
+		framev1.Cmd_CMD_DISMISS_GROUP:  groupSvc.HandleDismissGroup,
+		framev1.Cmd_CMD_TRANSFER_GROUP: groupSvc.HandleTransferGroup,
+	} {
+		if err := srv.Register(cmd, h); err != nil {
+			return fail(fmt.Errorf("logic: 注册群管理处理器 %v: %w", cmd, err))
+		}
 	}
 	if err := srv.Register(framev1.Cmd_CMD_MARK_READ, readSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 MARK_READ 处理器: %w", err))
