@@ -278,3 +278,21 @@ func TestHideMessageHandler(t *testing.T) {
 		t.Fatalf("HandleDelete 响应 = %T %+v", pb, resp)
 	}
 }
+
+func TestDeleteDefaultScopeIsSelf(t *testing.T) {
+	env := newTestEnv(t, nil)
+	cid := "s:alice:bob"
+	seedSingle(env.fdb, cid, "alice", "bob")
+	if _, err := sendText(t, env.svc, "alice", cid, "c1", "old"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.Delete(context.Background(), "alice", &messagev1.DeleteMsgReq{Cid: cid, Seq: []uint64{2}}); err != nil {
+		t.Fatalf("默认 scope 应按 SELF 处理: %v", err)
+	}
+	if got := len(env.fdb.hiddenSeqs("alice", cid)); got != 1 {
+		t.Fatalf("默认 scope 隐藏记录数 = %d", got)
+	}
+	if got := env.fdb.messagesOf(cid)[0].status; got != 1 {
+		t.Fatalf("默认 scope 修改了全局状态: %d", got)
+	}
+}

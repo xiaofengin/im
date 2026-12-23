@@ -390,7 +390,7 @@ token 由业务服务器通过 REST `POST /users/{uid}/token` 签发，客户端
 
 `DELETE_MSG(scope=ALL)` 在当前 WS 权限模型中仅群主和群管理员可调用。目标 seq 去重并按升序写入响应和单个 `message.deleted` 事件；正常与已撤回消息均可删除，全部目标在一个事务内锁行复核并更新为 `status=3/content=NULL`，任一失败整批回滚。未读统计不变，在线成员实时接收，离线成员通过 301 恢复。全局 admin 的系统级权限由 P7-3 统一接入。
 
-`DELETE_MSG(scope=SELF)` 只写入操作人的 `user_hidden_messages`，不改变全局消息状态或内容，也不占用频道 seq。事务按排序后的 seq 验证消息存在并用 `INSERT IGNORE` 写入新隐藏项，再分配一个本人 `user_seq` 写入 `message.hidden{cid, repeated seq}`；重复项不产生事件，部分重复批次只包含新增项，失败整批回滚。事件通过 `im.user.events` 和本人全部在线设备下发，其他成员不可见。301 仍返回完整连续频道事件流，隐藏状态由客户端结合 205 应用；304 历史查询过滤隐藏消息。
+`DELETE_MSG(scope=SELF，含默认 UNSPECIFIED)` 只写入操作人的 `user_hidden_messages`，不改变全局消息状态或内容，也不占用频道 seq。事务按排序后的 seq 验证消息存在并用 `INSERT IGNORE` 写入新隐藏项，再分配一个本人 `user_seq` 写入 `message.hidden{cid, repeated seq}`；重复项不产生事件，部分重复批次只包含新增项，失败整批回滚。事件通过 `im.user.events` 和本人全部在线设备下发，其他成员不可见。301 仍返回完整连续频道事件流，隐藏状态由客户端结合 205 应用；304 历史查询过滤隐藏消息。
 
 `CLEAR_HISTORY` 在一个事务内锁定本人会话关系，以当时 `channels.max_seq` 推进 `clear_seq`，同时设置 `read_seq=max_seq`、`read_msg_index=msg_count`，将未读数清零并写入 `conversation.cleared`。没有新频道事件的重复清空保持幂等，不消耗 `user_seq`；新消息或编辑等非消息事件后可再次推进。301/302 使用 `start_seq=max(min_seq,joined_seq,clear_seq+1)`；304 同时过滤 `seq<=clear_seq` 与 `user_hidden_messages`，BEFORE 返回降序、AFTER 返回升序，anchor=0 表示最新一页。
 

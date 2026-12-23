@@ -6,7 +6,8 @@ import (
 	"fmt"
 )
 
-// PageMessages 按 BEFORE/AFTER 分页返回本地消息，过滤隐藏和 clear_seq 之前的历史。
+// PageMessages 按 BEFORE/AFTER 分页返回本地消息，过滤对所有人删除、本人隐藏和 clear_seq 之前的历史。
+// 撤回消息保留在时间线中，供 UI 显示撤回占位。
 func (s *Store) PageMessages(ctx context.Context, cid string, anchorSeq uint64, direction string, limit int) ([]Message, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("store: 数据库未初始化")
@@ -18,7 +19,7 @@ func (s *Store) PageMessages(ctx context.Context, cid string, anchorSeq uint64, 
 	if limit > 100 {
 		limit = 100
 	}
-	where := `m.cid=? AND m.hidden=0 AND (m.seq=0 OR m.seq>COALESCE(c.clear_seq,0))`
+	where := `m.cid=? AND m.status<>3 AND m.hidden=0 AND (m.seq=0 OR m.seq>COALESCE(c.clear_seq,0))`
 	args := []any{cid}
 	switch direction {
 	case "BEFORE":

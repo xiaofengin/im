@@ -39,7 +39,7 @@ func (s *Service) Delete(ctx context.Context, operatorUID string, req *messagev1
 	if req == nil {
 		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "请求不能为空")
 	}
-	if req.Scope == messagev1.DeleteScope_DELETE_SCOPE_SELF {
+	if req.Scope == messagev1.DeleteScope_DELETE_SCOPE_UNSPECIFIED || req.Scope == messagev1.DeleteScope_DELETE_SCOPE_SELF {
 		return s.hide(ctx, operatorUID, req)
 	}
 	seqs, err := validateDeleteParams(operatorUID, req)

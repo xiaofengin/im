@@ -14,6 +14,8 @@ import (
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/xiaofeng/im/sdk/core/store"
+
 	channelv1 "github.com/xiaofeng/im/server/gen/proto/im/channel/v1"
 	eventv1 "github.com/xiaofeng/im/server/gen/proto/im/event/v1"
 	framev1 "github.com/xiaofeng/im/server/gen/proto/im/frame/v1"
@@ -115,13 +117,13 @@ func startAPIServer(t *testing.T) *httptest.Server {
 			case framev1.Cmd_CMD_MARK_READ:
 				body = &messagev1.MarkReadResp{ReadSeq: 1}
 			case framev1.Cmd_CMD_EDIT_MSG:
-				body = &messagev1.EditMsgResp{}
+				body = &messagev1.EditMsgResp{Cid: "g:1", Seq: 1, Version: 1, EditedAt: 200}
 			case framev1.Cmd_CMD_RECALL_MSG:
-				body = &messagev1.RecallMsgResp{}
+				body = &messagev1.RecallMsgResp{Cid: "g:1", Seq: 2}
 			case framev1.Cmd_CMD_DELETE_MSG:
-				body = &messagev1.DeleteMsgResp{}
+				body = &messagev1.DeleteMsgResp{Cid: "g:1", Seq: []uint64{1}}
 			case framev1.Cmd_CMD_CLEAR_HISTORY:
-				body = &messagev1.ClearHistoryResp{}
+				body = &messagev1.ClearHistoryResp{Cid: "g:1", ClearSeq: 1}
 			default:
 				body = &framev1.Frame{}
 			}
@@ -247,17 +249,62 @@ func TestClientLifecycleAndMethods(t *testing.T) {
 	_ = muteCB.wait(t)
 
 	editCB := newTestCallback()
-	c.EditMessage(mustPB(t, &messagev1.EditMsgReq{Cid: "g:1", Seq: 1}), editCB)
+	c.EditMessage(mustPB(t, &messagev1.EditMsgReq{Cid: "g:1", Seq: 1, Content: textPB(t, "edited")}), editCB)
 	_ = editCB.wait(t)
+	msg, err := c.store.GetMessage(context.Background(), "g:1", 1)
+	if err != nil || msg.Version != 1 || msg.EditedAt != 200 || string(msg.Content) != string(textPB(t, "edited")) {
+		t.Fatalf("编辑后的本地消息 = %+v, %v", msg, err)
+	}
+	editedSearchCB := newTestCallback()
+	c.SearchLocal(mustPB(t, &messagev1.SearchLocalReq{Keyword: "edited", Cid: "g:1"}), editedSearchCB)
+	if err := proto.Unmarshal(editedSearchCB.wait(t), &local); err != nil || len(local.Messages) != 1 {
+		t.Fatalf("编辑后搜索 = %+v, %v", &local, err)
+	}
 	recallCB := newTestCallback()
 	c.RecallMessage(mustPB(t, &messagev1.RecallMsgReq{Cid: "g:1", Seq: 1}), recallCB)
 	_ = recallCB.wait(t)
+	msg, err = c.store.GetMessage(context.Background(), "g:1", 1)
+	if err != nil || msg.Status != 2 || msg.Content != nil {
+		t.Fatalf("撤回后的本地消息 = %+v, %v", msg, err)
+	}
+	recalledSearchCB := newTestCallback()
+	c.SearchLocal(mustPB(t, &messagev1.SearchLocalReq{Keyword: "edited", Cid: "g:1"}), recalledSearchCB)
+	if err := proto.Unmarshal(recalledSearchCB.wait(t), &local); err != nil || len(local.Messages) != 0 {
+		t.Fatalf("撤回后搜索 = %+v, %v", &local, err)
+	}
+	if err := c.store.InsertMessages(context.Background(), []store.Message{{
+		CID: "g:1", Seq: 2, ClientMsgID: "m2", SenderUID: "bob", Type: 1,
+		Content: textPB(t, "delete all"), Status: 1, CreatedAt: 100,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	deleteAllCB := newTestCallback()
+	c.DeleteMessage(mustPB(t, &messagev1.DeleteMsgReq{
+		Cid: "g:1", Seq: []uint64{2}, Scope: messagev1.DeleteScope_DELETE_SCOPE_ALL,
+	}), deleteAllCB)
+	_ = deleteAllCB.wait(t)
+	msg, err = c.store.GetMessage(context.Background(), "g:1", 2)
+	if err != nil || msg.Status != 3 || msg.Content != nil {
+		t.Fatalf("对所有人删除后的本地消息 = %+v, %v", msg, err)
+	}
 	deleteCB := newTestCallback()
 	c.DeleteMessage(mustPB(t, &messagev1.DeleteMsgReq{Cid: "g:1", Seq: []uint64{1}}), deleteCB)
 	_ = deleteCB.wait(t)
+	msg, err = c.store.GetMessage(context.Background(), "g:1", 1)
+	if err != nil || !msg.Hidden || msg.Status != 2 {
+		t.Fatalf("仅自己删除后的本地消息 = %+v, %v", msg, err)
+	}
 	clearCB := newTestCallback()
 	c.ClearHistory(mustPB(t, &messagev1.ClearHistoryReq{Cid: "g:1"}), clearCB)
 	_ = clearCB.wait(t)
+	conv, err := c.store.GetConversation(context.Background(), "g:1")
+	if err != nil || conv.ClearSeq != 1 {
+		t.Fatalf("清空后的本地会话 = %+v, %v", conv, err)
+	}
+	pages, err := c.store.PageMessages(context.Background(), "g:1", 0, "BEFORE", 20)
+	if err != nil || len(pages) != 0 {
+		t.Fatalf("生命周期后的本地时间线 = %+v, %v", pages, err)
+	}
 
 	c.SetAppState(true)
 	c.SetNetworkState(true, 1)

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -148,7 +150,22 @@ func (c *Client) EditMessage(reqPB []byte, cb Callback) {
 		fail(cb, 1007, err)
 		return
 	}
-	go c.simpleRequest(framev1.Cmd_CMD_EDIT_MSG, &req, &messagev1.EditMsgResp{}, cb)
+	go func() {
+		resp := &messagev1.EditMsgResp{}
+		if err := c.conn.Request(context.Background(), framev1.Cmd_CMD_EDIT_MSG, &req, resp); err != nil {
+			fail(cb, 1001, err)
+			return
+		}
+		st, err := c.localStore()
+		if err == nil {
+			err = applyLocalEdit(st, &req, resp)
+		}
+		if err != nil {
+			fail(cb, 1005, err)
+			return
+		}
+		success(cb, resp)
+	}()
 }
 
 // RecallMessage 撤回消息。
@@ -158,7 +175,22 @@ func (c *Client) RecallMessage(reqPB []byte, cb Callback) {
 		fail(cb, 1007, err)
 		return
 	}
-	go c.simpleRequest(framev1.Cmd_CMD_RECALL_MSG, &req, &messagev1.RecallMsgResp{}, cb)
+	go func() {
+		resp := &messagev1.RecallMsgResp{}
+		if err := c.conn.Request(context.Background(), framev1.Cmd_CMD_RECALL_MSG, &req, resp); err != nil {
+			fail(cb, 1001, err)
+			return
+		}
+		st, err := c.localStore()
+		if err == nil {
+			err = st.SetMessageStatus(context.Background(), req.Cid, req.Seq, int(messagev1.MsgStatus_MSG_STATUS_RECALLED))
+		}
+		if err != nil {
+			fail(cb, 1005, err)
+			return
+		}
+		success(cb, resp)
+	}()
 }
 
 // DeleteMessage 删除消息。
@@ -168,7 +200,31 @@ func (c *Client) DeleteMessage(reqPB []byte, cb Callback) {
 		fail(cb, 1007, err)
 		return
 	}
-	go c.simpleRequest(framev1.Cmd_CMD_DELETE_MSG, &req, &messagev1.DeleteMsgResp{}, cb)
+	go func() {
+		resp := &messagev1.DeleteMsgResp{}
+		if err := c.conn.Request(context.Background(), framev1.Cmd_CMD_DELETE_MSG, &req, resp); err != nil {
+			fail(cb, 1001, err)
+			return
+		}
+		st, err := c.localStore()
+		if err == nil {
+			for _, seq := range req.Seq {
+				if req.Scope == messagev1.DeleteScope_DELETE_SCOPE_ALL {
+					err = st.SetMessageStatus(context.Background(), req.Cid, seq, int(messagev1.MsgStatus_MSG_STATUS_DELETED))
+				} else {
+					err = st.HideMessage(context.Background(), req.Cid, seq)
+				}
+				if err != nil {
+					break
+				}
+			}
+		}
+		if err != nil {
+			fail(cb, 1005, err)
+			return
+		}
+		success(cb, resp)
+	}()
 }
 
 // ClearHistory 清空当前用户的会话历史。
@@ -178,7 +234,22 @@ func (c *Client) ClearHistory(reqPB []byte, cb Callback) {
 		fail(cb, 1007, err)
 		return
 	}
-	go c.simpleRequest(framev1.Cmd_CMD_CLEAR_HISTORY, &req, &messagev1.ClearHistoryResp{}, cb)
+	go func() {
+		resp := &messagev1.ClearHistoryResp{}
+		if err := c.conn.Request(context.Background(), framev1.Cmd_CMD_CLEAR_HISTORY, &req, resp); err != nil {
+			fail(cb, 1001, err)
+			return
+		}
+		st, err := c.localStore()
+		if err == nil {
+			err = st.ClearHistory(context.Background(), req.Cid, resp.ClearSeq)
+		}
+		if err != nil {
+			fail(cb, 1005, err)
+			return
+		}
+		success(cb, resp)
+	}()
 }
 
 // MarkRead 上报已读。
@@ -250,12 +321,25 @@ func (c *Client) SearchLocal(reqPB []byte, cb Callback) {
 	}()
 }
 
-func (c *Client) simpleRequest(cmd framev1.Cmd, req, resp proto.Message, cb Callback) {
-	if err := c.conn.Request(context.Background(), cmd, req, resp); err != nil {
-		fail(cb, 1001, err)
-		return
+func (c *Client) localStore() (*store.Store, error) {
+	if c == nil || c.store == nil {
+		return nil, errors.New("api: 本地数据库未初始化")
 	}
-	success(cb, resp)
+	return c.store, nil
+}
+
+func applyLocalEdit(st *store.Store, req *messagev1.EditMsgReq, resp *messagev1.EditMsgResp) error {
+	msg, err := st.GetMessage(context.Background(), req.Cid, req.Seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	msg.Content = req.Content
+	msg.Version = int(resp.Version)
+	msg.EditedAt = resp.EditedAt
+	return st.UpdateMessage(context.Background(), msg)
 }
 
 func directionString(direction syncv1.PageDirection) string {

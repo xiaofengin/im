@@ -322,8 +322,8 @@ type CustomSignalReq struct {
 |---|---|---|
 | 101 | message.new | 插入本地消息表，更新会话列表的 last_msg 和未读数；如果当前正打开该会话则自动已读 |
 | 102 | message.edited | 更新本地消息的 content、version、edited_at |
-| 103 | message.recalled | 更新本地消息的 status=2、清空 content |
-| 104 | message.deleted | 从本地删除这些消息 |
+| 103 | message.recalled | 更新本地消息的 status=2、清空 content；时间线保留撤回占位 |
+| 104 | message.deleted | 更新本地消息的 status=3、清空 content，并从时间线移除 |
 | 201 | conversation.read | 更新本人该会话的 read_seq（自己其他端已读，本端未读数清零） |
 | 202 | conversation.settings | 更新置顶、免打扰 |
 | 203 | conversation.cleared | 清空该会话的本地消息，更新 clear_seq |
@@ -337,6 +337,8 @@ type CustomSignalReq struct {
 | 121 | member.removed | 更新本地成员列表；若包含自己，标记会话已退出（同事件 204） |
 | 122 | member.updated | 更新成员角色、禁言到期；若为自己，更新 my_role/my_muted_until |
 | 230 | user.profile_updated | 更新本人资料 |
+
+导出方法在服务端 ACK 后先更新本机 SQLite 再回调：编辑同步 content/version/edited_at 和搜索索引，撤回/删除同步 status，SELF（含默认 `DELETE_SCOPE_UNSPECIFIED`）设置 hidden，CLEAR_HISTORY 推进 clear_seq。事件重放保持幂等。UI 时间线过滤 status=3、hidden 和 clear_seq 之前的历史；status=2 保留撤回占位，编辑消息可依据 version/edited_at 显示「已编辑」。
 | 301 | peer.read | 单聊：对方已读，更新 peer_read_seq（UI 显示「已读」） |
 | 302 | channel.notify | 大群：有新消息，SDK 自动用 SYNC_CHANNEL_EVENTS (301) 拉取，不通知 UI |
 | 303 | custom.signal | 透传给业务层 |
