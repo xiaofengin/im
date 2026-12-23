@@ -28,7 +28,7 @@ func (s *Service) HandleDelete(ctx context.Context, req *logic.Request) (proto.M
 	return s.Delete(ctx, req.UID, &pb)
 }
 
-// Delete 对所有人批量软删除消息；当前 WS 权限仅开放给群主和群管理员。
+// Delete 按 scope 对所有人批量软删除，或仅隐藏操作人自己的消息。
 func (s *Service) Delete(ctx context.Context, operatorUID string, req *messagev1.DeleteMsgReq) (*messagev1.DeleteMsgResp, error) {
 	if s == nil {
 		return nil, errs.Wrap(errors.New("message: Service 未初始化"), commonv1.Code_CODE_INTERNAL_ERROR, "")
@@ -38,6 +38,9 @@ func (s *Service) Delete(ctx context.Context, operatorUID string, req *messagev1
 	}
 	if req == nil {
 		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "请求不能为空")
+	}
+	if req.Scope == messagev1.DeleteScope_DELETE_SCOPE_SELF {
+		return s.hide(ctx, operatorUID, req)
 	}
 	seqs, err := validateDeleteParams(operatorUID, req)
 	if err != nil {
@@ -83,25 +86,29 @@ func (s *Service) Delete(ctx context.Context, operatorUID string, req *messagev1
 }
 
 func validateDeleteParams(operatorUID string, req *messagev1.DeleteMsgReq) ([]uint64, error) {
-	if operatorUID == "" {
-		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "uid 不能为空")
-	}
 	if req.Scope != messagev1.DeleteScope_DELETE_SCOPE_ALL {
 		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "scope 必须为 ALL")
 	}
-	if req.Cid == "" {
+	return normalizeDeleteParams(operatorUID, req.Cid, req.Seq)
+}
+
+func normalizeDeleteParams(operatorUID, cid string, input []uint64) ([]uint64, error) {
+	if operatorUID == "" {
+		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "uid 不能为空")
+	}
+	if cid == "" {
 		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "cid 不能为空")
 	}
-	if utf8.RuneCountInString(req.Cid) > maxCIDLen {
+	if utf8.RuneCountInString(cid) > maxCIDLen {
 		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "cid 过长")
 	}
-	if hasControl(req.Cid) {
+	if hasControl(cid) {
 		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "cid 含非法字符")
 	}
-	if len(req.Seq) == 0 {
+	if len(input) == 0 {
 		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "seq 列表不能为空")
 	}
-	seqs := append([]uint64(nil), req.Seq...)
+	seqs := append([]uint64(nil), input...)
 	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
 	for i, seq := range seqs {
 		if seq == 0 {

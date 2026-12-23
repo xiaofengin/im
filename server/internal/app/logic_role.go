@@ -239,6 +239,7 @@ func (r *logicRole) Start(ctx context.Context) error {
 		Types:     types,
 		Publisher: publisher,
 		Kafka:     kafkaProducer,
+		UserKafka: kafkaProducer,
 		Logger:    log,
 	})
 	if err != nil {

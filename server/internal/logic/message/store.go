@@ -43,6 +43,8 @@ type Store interface {
 	RecallMessage(ctx context.Context, in RecallInput) (*RecallOutput, error)
 	// DeleteMessages 在一个事务内批量软删除并写入删除事件。
 	DeleteMessages(ctx context.Context, in DeleteInput) (*DeleteOutput, error)
+	// HideMessages 在一个事务内写入本人隐藏记录和 message.hidden 用户事件。
+	HideMessages(ctx context.Context, in HideInput) (*HideOutput, error)
 }
 
 // SendInput 是一次消息落库的输入。
@@ -109,6 +111,18 @@ type DeleteInput struct {
 type DeleteOutput struct {
 	EventSeq uint64
 	Event    *eventv1.Event
+}
+
+type HideInput struct {
+	UID  string
+	CID  string
+	Seqs []uint64
+	Now  int64
+}
+
+type HideOutput struct {
+	Applied bool
+	Event   *eventv1.Event
 }
 
 // MySQLStore 基于 MySQL 实现 Store。发送消息时在单一 READ COMMITTED 事务内
@@ -483,6 +497,65 @@ func (s *MySQLStore) DeleteMessages(ctx context.Context, in DeleteInput) (*Delet
 		return nil, fmt.Errorf("message: 提交删除事务: %w", err)
 	}
 	return &DeleteOutput{EventSeq: eventSeq, Event: event}, nil
+}
+
+func (s *MySQLStore) HideMessages(ctx context.Context, in HideInput) (*HideOutput, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, fmt.Errorf("message: 开启隐藏事务: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := sqlcgen.New(tx)
+	hidden := make([]uint64, 0, len(in.Seqs))
+	for _, seq := range in.Seqs {
+		_, err := q.GetMessageBySeq(ctx, sqlcgen.GetMessageBySeqParams{Cid: in.CID, Seq: seq})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errs.ErrMsgNotFound
+		}
+		if err != nil {
+			return nil, fmt.Errorf("message: 查询隐藏消息(%s, %d): %w", in.CID, seq, err)
+		}
+		rows, err := q.HideMessageForUser(ctx, sqlcgen.HideMessageForUserParams{
+			Uid: in.UID, Cid: in.CID, Seq: seq, CreatedAt: in.Now,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("message: 隐藏消息(%s, %d): %w", in.CID, seq, err)
+		}
+		if rows == 1 {
+			hidden = append(hidden, seq)
+		}
+	}
+	if len(hidden) == 0 {
+		return &HideOutput{}, nil
+	}
+	userSeq, err := s.alloc.AllocUserSeq(ctx, tx, in.UID)
+	if err != nil {
+		return nil, err
+	}
+	event := &eventv1.Event{
+		Type:        eventv1.EventType_EVENT_MESSAGE_HIDDEN,
+		Cid:         in.CID,
+		UserSeq:     userSeq,
+		OperatorUid: in.UID,
+		CreatedAt:   in.Now,
+		Payload: &eventv1.Event_MessageHidden{MessageHidden: &eventv1.MessageHidden{
+			Cid: in.CID, Seq: hidden,
+		}},
+	}
+	payload, err := proto.Marshal(event)
+	if err != nil {
+		return nil, fmt.Errorf("message: 序列化 message.hidden 事件: %w", err)
+	}
+	if err := q.InsertUserEvent(ctx, sqlcgen.InsertUserEventParams{
+		Uid: in.UID, Seq: userSeq, Type: int16(eventv1.EventType_EVENT_MESSAGE_HIDDEN),
+		Payload: payload, CreatedAt: in.Now,
+	}); err != nil {
+		return nil, fmt.Errorf("message: 写入隐藏用户事件: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("message: 提交隐藏事务: %w", err)
+	}
+	return &HideOutput{Applied: true, Event: event}, nil
 }
 
 func isDuplicateKey(err error) bool {

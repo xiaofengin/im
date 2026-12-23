@@ -131,7 +131,6 @@ func TestDeleteMessagesPermissionsAndParams(t *testing.T) {
 			{"nil", "admin", nil},
 			{"空 uid", "", &messagev1.DeleteMsgReq{Cid: "g:1", Seq: []uint64{1}, Scope: messagev1.DeleteScope_DELETE_SCOPE_ALL}},
 			{"默认 scope", "admin", &messagev1.DeleteMsgReq{Cid: "g:1", Seq: []uint64{1}}},
-			{"SELF 留待 P5-5", "admin", &messagev1.DeleteMsgReq{Cid: "g:1", Seq: []uint64{1}, Scope: messagev1.DeleteScope_DELETE_SCOPE_SELF}},
 			{"空 cid", "admin", &messagev1.DeleteMsgReq{Seq: []uint64{1}, Scope: messagev1.DeleteScope_DELETE_SCOPE_ALL}},
 			{"cid 过长", "admin", &messagev1.DeleteMsgReq{Cid: strings.Repeat("c", 141), Seq: []uint64{1}, Scope: messagev1.DeleteScope_DELETE_SCOPE_ALL}},
 			{"cid 控制字符", "admin", &messagev1.DeleteMsgReq{Cid: "g:\x01", Seq: []uint64{1}, Scope: messagev1.DeleteScope_DELETE_SCOPE_ALL}},

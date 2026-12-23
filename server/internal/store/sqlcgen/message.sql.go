@@ -262,10 +262,9 @@ func (q *Queries) GetMessageBySeqForUpdate(ctx context.Context, arg GetMessageBy
 	return i, err
 }
 
-const hideMessageForUser = `-- name: HideMessageForUser :exec
-INSERT INTO user_hidden_messages (uid, cid, seq, created_at)
+const hideMessageForUser = `-- name: HideMessageForUser :execrows
+INSERT IGNORE INTO user_hidden_messages (uid, cid, seq, created_at)
 VALUES (?, ?, ?, ?)
-ON DUPLICATE KEY UPDATE created_at = VALUES(created_at)
 `
 
 type HideMessageForUserParams struct {
@@ -275,14 +274,18 @@ type HideMessageForUserParams struct {
 	CreatedAt int64
 }
 
-func (q *Queries) HideMessageForUser(ctx context.Context, arg HideMessageForUserParams) error {
-	_, err := q.db.ExecContext(ctx, hideMessageForUser,
+// 重复隐藏返回 0 行，不刷新 created_at，也不产生重复用户事件。
+func (q *Queries) HideMessageForUser(ctx context.Context, arg HideMessageForUserParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, hideMessageForUser,
 		arg.Uid,
 		arg.Cid,
 		arg.Seq,
 		arg.CreatedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const insertChannelEvent = `-- name: InsertChannelEvent :exec

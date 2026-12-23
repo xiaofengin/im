@@ -95,6 +95,24 @@ type fEvent struct {
 	createdAt   int64
 }
 
+type fHidden struct {
+	createdAt int64
+}
+
+type fUserSeq struct {
+	maxSeq    uint64
+	minSeq    uint64
+	updatedAt int64
+}
+
+type fUserEvent struct {
+	uid       string
+	seq       uint64
+	typ       int16
+	payload   []byte
+	createdAt int64
+}
+
 type fConv struct {
 	uid          string
 	cid          string
@@ -121,47 +139,67 @@ type eventKey struct {
 	cid string
 	seq uint64
 }
+type hiddenKey struct {
+	uid string
+	cid string
+	seq uint64
+}
+type userEventKey struct {
+	uid string
+	seq uint64
+}
 type convKey struct{ uid, cid string }
 
 type msgSnapshot struct {
-	channels map[string]fChannel
-	members  map[memberKey]fMember
-	messages map[msgKey]fMessage
-	events   map[eventKey]fEvent
-	convs    map[convKey]fConv
+	channels   map[string]fChannel
+	members    map[memberKey]fMember
+	messages   map[msgKey]fMessage
+	events     map[eventKey]fEvent
+	convs      map[convKey]fConv
+	hidden     map[hiddenKey]fHidden
+	userSeqs   map[string]fUserSeq
+	userEvents map[userEventKey]fUserEvent
 }
 
 type msgFakeDB struct {
 	mu    sync.Mutex
 	txSem chan struct{}
 
-	channels map[string]*fChannel
-	members  map[memberKey]*fMember
-	messages map[msgKey]*fMessage
-	events   map[eventKey]*fEvent
-	convs    map[convKey]*fConv
+	channels   map[string]*fChannel
+	members    map[memberKey]*fMember
+	messages   map[msgKey]*fMessage
+	events     map[eventKey]*fEvent
+	convs      map[convKey]*fConv
+	hidden     map[hiddenKey]*fHidden
+	userSeqs   map[string]*fUserSeq
+	userEvents map[userEventKey]*fUserEvent
 
 	// 测试注入的错误（在对应步骤返回）。
-	failInsertMessage error
-	failInsertEvent   error
-	failAdvanceRead   error
-	failGetChannel    error
-	failGetMember     error
-	failGetByClient   error
-	failGetMessage    error
-	failEditMessage   error
-	failRecallMessage error
-	failDeleteMessage error
+	failInsertMessage   error
+	failInsertEvent     error
+	failAdvanceRead     error
+	failGetChannel      error
+	failGetMember       error
+	failGetByClient     error
+	failGetMessage      error
+	failEditMessage     error
+	failRecallMessage   error
+	failDeleteMessage   error
+	failHideMessage     error
+	failInsertUserEvent error
 }
 
 func newMsgFakeDB() *msgFakeDB {
 	db := &msgFakeDB{
-		txSem:    make(chan struct{}, 1),
-		channels: make(map[string]*fChannel),
-		members:  make(map[memberKey]*fMember),
-		messages: make(map[msgKey]*fMessage),
-		events:   make(map[eventKey]*fEvent),
-		convs:    make(map[convKey]*fConv),
+		txSem:      make(chan struct{}, 1),
+		channels:   make(map[string]*fChannel),
+		members:    make(map[memberKey]*fMember),
+		messages:   make(map[msgKey]*fMessage),
+		events:     make(map[eventKey]*fEvent),
+		convs:      make(map[convKey]*fConv),
+		hidden:     make(map[hiddenKey]*fHidden),
+		userSeqs:   make(map[string]*fUserSeq),
+		userEvents: make(map[userEventKey]*fUserEvent),
 	}
 	db.txSem <- struct{}{}
 	return db
@@ -169,11 +207,14 @@ func newMsgFakeDB() *msgFakeDB {
 
 func (f *msgFakeDB) snapshotLocked() msgSnapshot {
 	snap := msgSnapshot{
-		channels: make(map[string]fChannel, len(f.channels)),
-		members:  make(map[memberKey]fMember, len(f.members)),
-		messages: make(map[msgKey]fMessage, len(f.messages)),
-		events:   make(map[eventKey]fEvent, len(f.events)),
-		convs:    make(map[convKey]fConv, len(f.convs)),
+		channels:   make(map[string]fChannel, len(f.channels)),
+		members:    make(map[memberKey]fMember, len(f.members)),
+		messages:   make(map[msgKey]fMessage, len(f.messages)),
+		events:     make(map[eventKey]fEvent, len(f.events)),
+		convs:      make(map[convKey]fConv, len(f.convs)),
+		hidden:     make(map[hiddenKey]fHidden, len(f.hidden)),
+		userSeqs:   make(map[string]fUserSeq, len(f.userSeqs)),
+		userEvents: make(map[userEventKey]fUserEvent, len(f.userEvents)),
 	}
 	for k, v := range f.channels {
 		snap.channels[k] = *v
@@ -191,6 +232,17 @@ func (f *msgFakeDB) snapshotLocked() msgSnapshot {
 	}
 	for k, v := range f.convs {
 		snap.convs[k] = *v
+	}
+	for k, v := range f.hidden {
+		snap.hidden[k] = *v
+	}
+	for k, v := range f.userSeqs {
+		snap.userSeqs[k] = *v
+	}
+	for k, v := range f.userEvents {
+		cp := *v
+		cp.payload = append([]byte(nil), v.payload...)
+		snap.userEvents[k] = cp
 	}
 	return snap
 }
@@ -221,6 +273,22 @@ func (f *msgFakeDB) restoreLocked(snap msgSnapshot) {
 	for k, v := range snap.convs {
 		cp := v
 		f.convs[k] = &cp
+	}
+	f.hidden = make(map[hiddenKey]*fHidden, len(snap.hidden))
+	for k, v := range snap.hidden {
+		cp := v
+		f.hidden[k] = &cp
+	}
+	f.userSeqs = make(map[string]*fUserSeq, len(snap.userSeqs))
+	for k, v := range snap.userSeqs {
+		cp := v
+		f.userSeqs[k] = &cp
+	}
+	f.userEvents = make(map[userEventKey]*fUserEvent, len(snap.userEvents))
+	for k, v := range snap.userEvents {
+		cp := v
+		cp.payload = append([]byte(nil), v.payload...)
+		f.userEvents[k] = &cp
 	}
 }
 
@@ -303,6 +371,34 @@ func (f *msgFakeDB) eventsOf(cid string) []fEvent {
 		if e.cid == cid {
 			cp := *e
 			cp.payload = append([]byte(nil), e.payload...)
+			out = append(out, cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].seq < out[j].seq })
+	return out
+}
+
+func (f *msgFakeDB) hiddenSeqs(uid, cid string) []uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []uint64
+	for key := range f.hidden {
+		if key.uid == uid && key.cid == cid {
+			out = append(out, key.seq)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+func (f *msgFakeDB) userEventsOf(uid string) []fUserEvent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []fUserEvent
+	for _, event := range f.userEvents {
+		if event.uid == uid {
+			cp := *event
+			cp.payload = append([]byte(nil), event.payload...)
 			out = append(out, cp)
 		}
 	}
@@ -501,6 +597,52 @@ func (c *msgFakeConn) ExecContext(ctx context.Context, query string, args []driv
 		ch.lastMsgAt = lastMsgAt
 		ch.updatedAt = updatedAt
 		c.lastID = int64(seq)
+		return driver.RowsAffected(1), nil
+
+	case strings.Contains(q, "INSERT INTO user_seqs"):
+		if len(args) != 2 {
+			return nil, fmt.Errorf("AllocUserSeq 参数个数 = %d", len(args))
+		}
+		uid, updatedAt := argStr(args, 0), argInt(args, 1)
+		seq := c.db.userSeqs[uid]
+		if seq == nil {
+			seq = &fUserSeq{minSeq: 1}
+			c.db.userSeqs[uid] = seq
+		}
+		seq.maxSeq++
+		seq.updatedAt = updatedAt
+		c.lastID = int64(seq.maxSeq)
+		return driver.RowsAffected(1), nil
+
+	case strings.Contains(q, "INSERT IGNORE INTO user_hidden_messages"):
+		if len(args) != 4 {
+			return nil, fmt.Errorf("HideMessageForUser 参数个数 = %d", len(args))
+		}
+		if c.db.failHideMessage != nil {
+			return nil, c.db.failHideMessage
+		}
+		key := hiddenKey{uid: argStr(args, 0), cid: argStr(args, 1), seq: uint64(argInt(args, 2))}
+		if _, exists := c.db.hidden[key]; exists {
+			return driver.RowsAffected(0), nil
+		}
+		c.db.hidden[key] = &fHidden{createdAt: argInt(args, 3)}
+		return driver.RowsAffected(1), nil
+
+	case strings.Contains(q, "INSERT INTO user_events"):
+		if len(args) != 5 {
+			return nil, fmt.Errorf("InsertUserEvent 参数个数 = %d", len(args))
+		}
+		if c.db.failInsertUserEvent != nil {
+			return nil, c.db.failInsertUserEvent
+		}
+		key := userEventKey{uid: argStr(args, 0), seq: uint64(argInt(args, 1))}
+		if _, exists := c.db.userEvents[key]; exists {
+			return nil, dupEntryErr("user_events.PRIMARY")
+		}
+		c.db.userEvents[key] = &fUserEvent{
+			uid: key.uid, seq: key.seq, typ: int16(argInt(args, 2)),
+			payload: argBytes(args, 3), createdAt: argInt(args, 4),
+		}
 		return driver.RowsAffected(1), nil
 
 	case strings.Contains(q, "AllocChannelSeq"):

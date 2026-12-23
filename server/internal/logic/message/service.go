@@ -91,6 +91,10 @@ type ChannelEventProducer interface {
 	PublishChannelEvent(ctx context.Context, event *eventv1.Event) error
 }
 
+type UserEventProducer interface {
+	PublishUserEvent(ctx context.Context, uid string, event *eventv1.Event) error
+}
+
 // Options 是 New 的参数。Store、IDs、Config、Types 均必填。
 type Options struct {
 	Store  Store
@@ -101,6 +105,8 @@ type Options struct {
 	Publisher EventPublisher
 	// Kafka 是异步 Kafka 生产（im.channel.events），可为 nil。
 	Kafka ChannelEventProducer
+	// UserKafka 是异步用户事件生产（im.user.events），可为 nil。
+	UserKafka UserEventProducer
 	// Logger 可为 nil。
 	Logger *slog.Logger
 	// Clock 注入时钟，仅供测试；默认 time.Now。
@@ -109,14 +115,15 @@ type Options struct {
 
 // Service 是消息业务逻辑。除可注入的时钟外无状态，并发安全。
 type Service struct {
-	store Store
-	ids   IDGenerator
-	cfg   ConfigProvider
-	types TypeProvider
-	pub   EventPublisher
-	kafka ChannelEventProducer
-	log   *slog.Logger
-	clock func() time.Time
+	store     Store
+	ids       IDGenerator
+	cfg       ConfigProvider
+	types     TypeProvider
+	pub       EventPublisher
+	kafka     ChannelEventProducer
+	userKafka UserEventProducer
+	log       *slog.Logger
+	clock     func() time.Time
 }
 
 // New 创建 Service。依赖缺失返回错误。
@@ -142,14 +149,15 @@ func New(opts Options) (*Service, error) {
 		log = slog.Default()
 	}
 	return &Service{
-		store: opts.Store,
-		ids:   opts.IDs,
-		cfg:   opts.Config,
-		types: opts.Types,
-		pub:   opts.Publisher,
-		kafka: opts.Kafka,
-		log:   log,
-		clock: clock,
+		store:     opts.Store,
+		ids:       opts.IDs,
+		cfg:       opts.Config,
+		types:     opts.Types,
+		pub:       opts.Publisher,
+		kafka:     opts.Kafka,
+		userKafka: opts.UserKafka,
+		log:       log,
+		clock:     clock,
 	}, nil
 }
 
@@ -290,6 +298,25 @@ func (s *Service) publishAsync(ctx context.Context, ch *sqlcgen.Channel, senderU
 		}
 		// Publisher 的 PublishEvent 内部会记录投递失败日志。
 		_ = s.pub.PublishEvent(fctx, recipients, event)
+	}()
+}
+
+func (s *Service) publishUserAsync(ctx context.Context, uid string, event *eventv1.Event) {
+	if (s.pub == nil && s.userKafka == nil) || uid == "" || event == nil {
+		return
+	}
+	base := context.WithoutCancel(ctx)
+	go func() {
+		fctx, cancel := context.WithTimeout(base, fanoutTimeout)
+		defer cancel()
+		if s.userKafka != nil {
+			if err := s.userKafka.PublishUserEvent(fctx, uid, event); err != nil {
+				s.log.WarnContext(fctx, "Kafka 用户事件写入失败", "uid", uid, "event_type", event.GetType(), "err", err)
+			}
+		}
+		if s.pub != nil {
+			_ = s.pub.PublishEvent(fctx, []string{uid}, event)
+		}
 	}()
 }
 

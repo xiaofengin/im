@@ -78,10 +78,10 @@ UPDATE messages
 SET status = 3, content = NULL, updated_at = ?
 WHERE cid = ? AND seq = ? AND status IN (1, 2);
 
--- name: HideMessageForUser :exec
-INSERT INTO user_hidden_messages (uid, cid, seq, created_at)
-VALUES (?, ?, ?, ?)
-ON DUPLICATE KEY UPDATE created_at = VALUES(created_at);
+-- name: HideMessageForUser :execrows
+-- 重复隐藏返回 0 行，不刷新 created_at，也不产生重复用户事件。
+INSERT IGNORE INTO user_hidden_messages (uid, cid, seq, created_at)
+VALUES (?, ?, ?, ?);
 
 -- name: ListHiddenMessageSeqs :many
 SELECT seq FROM user_hidden_messages WHERE uid = ? AND cid = ?;
