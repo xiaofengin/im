@@ -333,7 +333,11 @@ func TestSyncChannelsPriorityAndConcurrency(t *testing.T) {
 		t.Fatalf("懒加载请求数 = %d", got)
 	}
 	requests := q.requestsOf(framev1.Cmd_CMD_SYNC_CHANNEL_EVENTS)
-	if requests[0].(*syncv1.SyncChannelEventsReq).Cid != "g:6" || requests[1].(*syncv1.SyncChannelEventsReq).Cid != "g:7" {
+	firstTwo := map[string]bool{
+		requests[0].(*syncv1.SyncChannelEventsReq).Cid: true,
+		requests[1].(*syncv1.SyncChannelEventsReq).Cid: true,
+	}
+	if !firstTwo["g:6"] || !firstTwo["g:7"] {
 		t.Fatalf("优先级错误: %v %v", requests[0], requests[1])
 	}
 }

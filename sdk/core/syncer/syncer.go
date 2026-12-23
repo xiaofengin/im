@@ -200,6 +200,16 @@ func (s *Syncer) SyncConversations(ctx context.Context, full bool) error {
 	}
 }
 
+// SaveConversation 将服务端会话摘要保存到本地。
+func (s *Syncer) SaveConversation(ctx context.Context, pb *channelv1.Conversation) error {
+	return s.upsertConversation(ctx, pb)
+}
+
+// SaveMessages 将服务端消息当前状态批量保存到本地。
+func (s *Syncer) SaveMessages(ctx context.Context, messages []*messagev1.Message) error {
+	return s.insertProtoMessages(ctx, messages)
+}
+
 func (s *Syncer) upsertConversation(ctx context.Context, pb *channelv1.Conversation) error {
 	local := &store.Conversation{
 		CID: pb.Cid, Type: int(pb.Type), Name: pb.Name, Avatar: pb.Avatar, PeerUID: pb.PeerUid,
