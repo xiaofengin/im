@@ -1,8 +1,9 @@
-// Package sync 实现客户端离线恢复/多端同步的三个查询命令（P3-7）：
+// Package sync 实现客户端离线恢复/多端同步的四个查询命令（P3-7 起）：
 //
 //	SYNC_USER_EVENTS (300)    按 user_seq 拉取用户事件
 //	SYNC_CHANNEL_EVENTS (301) 按 channel_seq 拉取会话事件（成员可见区间）
 //	SYNC_CONVERSATIONS (302)  增量拉取会话摘要（置顶 → 最后消息时间排序分页）
+//	GET_MESSAGES (304)        按 seq 拉取当前消息，过滤本人隐藏与 clear_seq 前历史
 //
 // # 分页与游标
 //

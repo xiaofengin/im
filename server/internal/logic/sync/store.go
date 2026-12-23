@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	syncv1 "github.com/xiaofeng/im/server/gen/proto/im/sync/v1"
+
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 )
 
@@ -23,6 +25,8 @@ type Store interface {
 	UserConversation(ctx context.Context, uid, cid string) (*sqlcgen.UserConversation, error)
 	// ListChannelEvents 查询 [fromSeq, toSeq] 区间的会话事件，按 seq 升序，最多 limit 条。
 	ListChannelEvents(ctx context.Context, cid string, fromSeq, toSeq uint64, limit int) ([]sqlcgen.ChannelEvent, error)
+	// ListVisibleMessages 按方向查询当前消息，过滤 clear_seq 之前及本人隐藏消息。
+	ListVisibleMessages(ctx context.Context, uid, cid string, direction syncv1.PageDirection, anchorSeq, clearSeq uint64, limit int) ([]sqlcgen.Message, error)
 
 	// ListConversations 增量查询用户有变化的会话（left_seq = 0、
 	// uc.updated_at > threshold 或 channel.updated_at > threshold），按会话列表
@@ -118,6 +122,29 @@ func (s *MySQLStore) ListChannelEvents(ctx context.Context, cid string, fromSeq,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sync: 查询会话事件(%s, %d..%d): %w", cid, fromSeq, toSeq, err)
+	}
+	return rows, nil
+}
+
+func (s *MySQLStore) ListVisibleMessages(ctx context.Context, uid, cid string, direction syncv1.PageDirection, anchorSeq, clearSeq uint64, limit int) ([]sqlcgen.Message, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	q := sqlcgen.New(s.db)
+	if direction == syncv1.PageDirection_PAGE_AFTER {
+		rows, err := q.ListVisibleMessagesAfter(ctx, sqlcgen.ListVisibleMessagesAfterParams{
+			Cid: cid, Uid: uid, AnchorSeq: anchorSeq, ClearSeq: clearSeq, Limit: int32(limit),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("sync: 向后查询可见消息(%s): %w", cid, err)
+		}
+		return rows, nil
+	}
+	rows, err := q.ListVisibleMessagesBefore(ctx, sqlcgen.ListVisibleMessagesBeforeParams{
+		Cid: cid, Uid: uid, AnchorSeq: anchorSeq, ClearSeq: clearSeq, Limit: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sync: 向前查询可见消息(%s): %w", cid, err)
 	}
 	return rows, nil
 }

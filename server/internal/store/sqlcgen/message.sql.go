@@ -566,6 +566,141 @@ func (q *Queries) ListMessagesDesc(ctx context.Context, arg ListMessagesDescPara
 	return items, nil
 }
 
+const listVisibleMessagesAfter = `-- name: ListVisibleMessagesAfter :many
+SELECT m.cid, m.seq, m.msg_id, m.client_msg_id, m.sender_uid, m.type, m.content, m.status,
+       m.version, m.msg_index, m.edited_at, m.created_at, m.updated_at
+FROM messages m
+WHERE m.cid = ?
+  AND m.seq > ?
+  AND m.seq > ?
+  AND NOT EXISTS (
+    SELECT 1 FROM user_hidden_messages h
+    WHERE h.uid = ? AND h.cid = m.cid AND h.seq = m.seq
+  )
+ORDER BY m.seq
+LIMIT ?
+`
+
+type ListVisibleMessagesAfterParams struct {
+	Cid       string
+	ClearSeq  uint64
+	AnchorSeq uint64
+	Uid       string
+	Limit     int32
+}
+
+// 304 向下补页：只返回 clear_seq 之后且未被本人隐藏的消息，按 seq 升序。
+func (q *Queries) ListVisibleMessagesAfter(ctx context.Context, arg ListVisibleMessagesAfterParams) ([]Message, error) {
+	rows, err := q.db.QueryContext(ctx, listVisibleMessagesAfter,
+		arg.Cid,
+		arg.ClearSeq,
+		arg.AnchorSeq,
+		arg.Uid,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Message{}
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.Cid,
+			&i.Seq,
+			&i.MsgID,
+			&i.ClientMsgID,
+			&i.SenderUid,
+			&i.Type,
+			&i.Content,
+			&i.Status,
+			&i.Version,
+			&i.MsgIndex,
+			&i.EditedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVisibleMessagesBefore = `-- name: ListVisibleMessagesBefore :many
+SELECT m.cid, m.seq, m.msg_id, m.client_msg_id, m.sender_uid, m.type, m.content, m.status,
+       m.version, m.msg_index, m.edited_at, m.created_at, m.updated_at
+FROM messages m
+WHERE m.cid = ?
+  AND m.seq > ?
+  AND (? = 0 OR m.seq < ?)
+  AND NOT EXISTS (
+    SELECT 1 FROM user_hidden_messages h
+    WHERE h.uid = ? AND h.cid = m.cid AND h.seq = m.seq
+  )
+ORDER BY m.seq DESC
+LIMIT ?
+`
+
+type ListVisibleMessagesBeforeParams struct {
+	Cid       string
+	ClearSeq  uint64
+	AnchorSeq uint64
+	Uid       string
+	Limit     int32
+}
+
+// 304 向上翻页：只返回 clear_seq 之后且未被本人隐藏的消息，最新在前。
+func (q *Queries) ListVisibleMessagesBefore(ctx context.Context, arg ListVisibleMessagesBeforeParams) ([]Message, error) {
+	rows, err := q.db.QueryContext(ctx, listVisibleMessagesBefore,
+		arg.Cid,
+		arg.ClearSeq,
+		arg.AnchorSeq,
+		arg.AnchorSeq,
+		arg.Uid,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Message{}
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.Cid,
+			&i.Seq,
+			&i.MsgID,
+			&i.ClientMsgID,
+			&i.SenderUid,
+			&i.Type,
+			&i.Content,
+			&i.Status,
+			&i.Version,
+			&i.MsgIndex,
+			&i.EditedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recallMessage = `-- name: RecallMessage :execrows
 UPDATE messages
 SET status = 2, content = NULL, updated_at = ?

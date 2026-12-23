@@ -29,6 +29,11 @@ type msgKey struct {
 	seq uint64
 }
 type memberKey struct{ cid, uid string }
+type hiddenKey struct {
+	uid string
+	cid string
+	seq uint64
+}
 
 type fakeStore struct {
 	userSeqs      map[string]sqlcgen.UserSeq
@@ -38,6 +43,7 @@ type fakeStore struct {
 	channelEvents map[string][]sqlcgen.ChannelEvent
 	messages      map[msgKey]sqlcgen.Message
 	members       map[memberKey]sqlcgen.ChannelMember
+	hidden        map[hiddenKey]struct{}
 	convRows      []sqlcgen.ListUserConversationsSinceRow
 
 	failUserSeq       error
@@ -49,10 +55,14 @@ type fakeStore struct {
 	failMessage       error
 	failPeerRead      error
 	failMember        error
+	failVisible       error
 
 	lastConvThreshold int64
 	lastConvCursor    *ConvCursor
 	lastConvLimit     int
+	lastVisibleLimit  int
+	lastVisibleAnchor uint64
+	lastVisibleClear  uint64
 }
 
 func newFakeStore() *fakeStore {
@@ -64,6 +74,7 @@ func newFakeStore() *fakeStore {
 		channelEvents: make(map[string][]sqlcgen.ChannelEvent),
 		messages:      make(map[msgKey]sqlcgen.Message),
 		members:       make(map[memberKey]sqlcgen.ChannelMember),
+		hidden:        make(map[hiddenKey]struct{}),
 	}
 }
 
@@ -128,6 +139,41 @@ func (f *fakeStore) ListChannelEvents(_ context.Context, cid string, from, to ui
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeStore) ListVisibleMessages(_ context.Context, uid, cid string, direction syncv1.PageDirection, anchor, clear uint64, limit int) ([]sqlcgen.Message, error) {
+	f.lastVisibleLimit = limit
+	f.lastVisibleAnchor = anchor
+	f.lastVisibleClear = clear
+	if f.failVisible != nil {
+		return nil, f.failVisible
+	}
+	var out []sqlcgen.Message
+	for _, m := range f.messages {
+		if m.Cid != cid || m.Seq <= clear {
+			continue
+		}
+		if _, hidden := f.hidden[hiddenKey{uid: uid, cid: cid, seq: m.Seq}]; hidden {
+			continue
+		}
+		if direction == syncv1.PageDirection_PAGE_AFTER {
+			if m.Seq <= anchor {
+				continue
+			}
+		} else if anchor > 0 && m.Seq >= anchor {
+			continue
+		}
+		out = append(out, m)
+	}
+	if direction == syncv1.PageDirection_PAGE_AFTER {
+		sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	} else {
+		sort.Slice(out, func(i, j int) bool { return out[i].Seq > out[j].Seq })
+	}
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}

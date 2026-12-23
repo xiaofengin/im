@@ -315,6 +315,9 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err := srv.Register(framev1.Cmd_CMD_DELETE_MSG, msgSvc.HandleDelete); err != nil {
 		return fail(fmt.Errorf("logic: 注册 DELETE_MSG 处理器: %w", err))
 	}
+	if err := srv.Register(framev1.Cmd_CMD_CLEAR_HISTORY, msgSvc.HandleClearHistory); err != nil {
+		return fail(fmt.Errorf("logic: 注册 CLEAR_HISTORY 处理器: %w", err))
+	}
 	if err := srv.Register(framev1.Cmd_CMD_MARK_READ, readSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 MARK_READ 处理器: %w", err))
 	}
@@ -325,6 +328,7 @@ func (r *logicRole) Start(ctx context.Context) error {
 		framev1.Cmd_CMD_SYNC_USER_EVENTS:    syncSvc.HandleSyncUserEvents,
 		framev1.Cmd_CMD_SYNC_CHANNEL_EVENTS: syncSvc.HandleSyncChannelEvents,
 		framev1.Cmd_CMD_SYNC_CONVERSATIONS:  syncSvc.HandleSyncConversations,
+		framev1.Cmd_CMD_GET_MESSAGES:        syncSvc.HandleGetMessages,
 	} {
 		if err := srv.Register(cmd, h); err != nil {
 			return fail(fmt.Errorf("logic: 注册同步处理器 %v: %w", cmd, err))

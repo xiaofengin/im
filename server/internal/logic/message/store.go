@@ -45,6 +45,8 @@ type Store interface {
 	DeleteMessages(ctx context.Context, in DeleteInput) (*DeleteOutput, error)
 	// HideMessages 在一个事务内写入本人隐藏记录和 message.hidden 用户事件。
 	HideMessages(ctx context.Context, in HideInput) (*HideOutput, error)
+	// ClearHistory 在一个事务内推进 clear_seq、清零未读并写入 conversation.cleared。
+	ClearHistory(ctx context.Context, in ClearHistoryInput) (*ClearHistoryOutput, error)
 }
 
 // SendInput 是一次消息落库的输入。
@@ -123,6 +125,18 @@ type HideInput struct {
 type HideOutput struct {
 	Applied bool
 	Event   *eventv1.Event
+}
+
+type ClearHistoryInput struct {
+	UID string
+	CID string
+	Now int64
+}
+
+type ClearHistoryOutput struct {
+	Applied  bool
+	ClearSeq uint64
+	Event    *eventv1.Event
 }
 
 // MySQLStore 基于 MySQL 实现 Store。发送消息时在单一 READ COMMITTED 事务内
@@ -556,6 +570,67 @@ func (s *MySQLStore) HideMessages(ctx context.Context, in HideInput) (*HideOutpu
 		return nil, fmt.Errorf("message: 提交隐藏事务: %w", err)
 	}
 	return &HideOutput{Applied: true, Event: event}, nil
+}
+
+func (s *MySQLStore) ClearHistory(ctx context.Context, in ClearHistoryInput) (*ClearHistoryOutput, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, fmt.Errorf("message: 开启清空事务: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := sqlcgen.New(tx)
+	ch, err := q.GetChannel(ctx, in.CID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errs.ErrConvNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("message: 清空时读取会话 %s: %w", in.CID, err)
+	}
+	conv, err := q.GetUserConversationForUpdate(ctx, sqlcgen.GetUserConversationForUpdateParams{Uid: in.UID, Cid: in.CID})
+	if errors.Is(err, sql.ErrNoRows) || conv.LeftSeq > 0 {
+		return nil, errs.ErrNotMember
+	}
+	if err != nil {
+		return nil, fmt.Errorf("message: 清空时锁定用户会话(%s, %s): %w", in.UID, in.CID, err)
+	}
+	if ch.MaxSeq <= conv.ClearSeq {
+		return &ClearHistoryOutput{ClearSeq: conv.ClearSeq}, nil
+	}
+	clearSeq := ch.MaxSeq
+	if err := q.ClearConversationHistory(ctx, sqlcgen.ClearConversationHistoryParams{
+		ClearSeq: clearSeq, ReadSeq: clearSeq, ReadMsgIndex: ch.MsgCount,
+		UpdatedAt: in.Now, Uid: in.UID, Cid: in.CID,
+	}); err != nil {
+		return nil, fmt.Errorf("message: 更新 clear_seq: %w", err)
+	}
+	userSeq, err := s.alloc.AllocUserSeq(ctx, tx, in.UID)
+	if err != nil {
+		return nil, err
+	}
+	event := &eventv1.Event{
+		Type:        eventv1.EventType_EVENT_CONVERSATION_CLEARED,
+		Cid:         in.CID,
+		UserSeq:     userSeq,
+		OperatorUid: in.UID,
+		CreatedAt:   in.Now,
+		Payload: &eventv1.Event_ConversationCleared{ConversationCleared: &eventv1.ConversationCleared{
+			Cid: in.CID, ClearSeq: clearSeq,
+		}},
+	}
+	payload, err := proto.Marshal(event)
+	if err != nil {
+		return nil, fmt.Errorf("message: 序列化 conversation.cleared 事件: %w", err)
+	}
+	if err := q.InsertUserEvent(ctx, sqlcgen.InsertUserEventParams{
+		Uid: in.UID, Seq: userSeq, Type: int16(eventv1.EventType_EVENT_CONVERSATION_CLEARED),
+		Payload: payload, CreatedAt: in.Now,
+	}); err != nil {
+		return nil, fmt.Errorf("message: 写入清空用户事件: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("message: 提交清空事务: %w", err)
+	}
+	return &ClearHistoryOutput{Applied: true, ClearSeq: clearSeq, Event: event}, nil
 }
 
 func isDuplicateKey(err error) bool {

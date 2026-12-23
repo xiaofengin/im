@@ -62,6 +62,36 @@ WHERE cid = ? AND seq <= ?
 ORDER BY seq DESC
 LIMIT ?;
 
+-- name: ListVisibleMessagesBefore :many
+-- 304 向上翻页：只返回 clear_seq 之后且未被本人隐藏的消息，最新在前。
+SELECT m.cid, m.seq, m.msg_id, m.client_msg_id, m.sender_uid, m.type, m.content, m.status,
+       m.version, m.msg_index, m.edited_at, m.created_at, m.updated_at
+FROM messages m
+WHERE m.cid = sqlc.arg(cid)
+  AND m.seq > sqlc.arg(clear_seq)
+  AND (sqlc.arg(anchor_seq) = 0 OR m.seq < sqlc.arg(anchor_seq))
+  AND NOT EXISTS (
+    SELECT 1 FROM user_hidden_messages h
+    WHERE h.uid = sqlc.arg(uid) AND h.cid = m.cid AND h.seq = m.seq
+  )
+ORDER BY m.seq DESC
+LIMIT ?;
+
+-- name: ListVisibleMessagesAfter :many
+-- 304 向下补页：只返回 clear_seq 之后且未被本人隐藏的消息，按 seq 升序。
+SELECT m.cid, m.seq, m.msg_id, m.client_msg_id, m.sender_uid, m.type, m.content, m.status,
+       m.version, m.msg_index, m.edited_at, m.created_at, m.updated_at
+FROM messages m
+WHERE m.cid = sqlc.arg(cid)
+  AND m.seq > sqlc.arg(clear_seq)
+  AND m.seq > sqlc.arg(anchor_seq)
+  AND NOT EXISTS (
+    SELECT 1 FROM user_hidden_messages h
+    WHERE h.uid = sqlc.arg(uid) AND h.cid = m.cid AND h.seq = m.seq
+  )
+ORDER BY m.seq
+LIMIT ?;
+
 -- name: EditMessage :execrows
 -- 只允许消息作者修改状态正常的消息；时限和可编辑类型由事务校验。
 UPDATE messages

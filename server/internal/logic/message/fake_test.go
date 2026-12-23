@@ -187,6 +187,7 @@ type msgFakeDB struct {
 	failDeleteMessage   error
 	failHideMessage     error
 	failInsertUserEvent error
+	failClearHistory    error
 }
 
 func newMsgFakeDB() *msgFakeDB {
@@ -760,6 +761,23 @@ func (c *msgFakeConn) ExecContext(ctx context.Context, query string, args []driv
 		m.updatedAt = argInt(args, 0)
 		return driver.RowsAffected(1), nil
 
+	case strings.Contains(q, "SET clear_seq = ?, read_seq = ?, read_msg_index = ?, updated_at = ?"):
+		if len(args) != 6 {
+			return nil, fmt.Errorf("ClearConversationHistory 参数个数 = %d", len(args))
+		}
+		if c.db.failClearHistory != nil {
+			return nil, c.db.failClearHistory
+		}
+		conv := c.db.convs[convKey{uid: argStr(args, 4), cid: argStr(args, 5)}]
+		if conv == nil {
+			return driver.RowsAffected(0), nil
+		}
+		conv.clearSeq = uint64(argInt(args, 0))
+		conv.readSeq = uint64(argInt(args, 1))
+		conv.readMsgIndex = uint64(argInt(args, 2))
+		conv.updatedAt = argInt(args, 3)
+		return driver.RowsAffected(1), nil
+
 	case strings.Contains(q, "AdvanceConversationRead"):
 		if len(args) != 5 {
 			return nil, fmt.Errorf("AdvanceConversationRead 参数个数 = %d", len(args))
@@ -857,6 +875,18 @@ func (c *msgFakeConn) QueryContext(ctx context.Context, query string, args []dri
 		}
 		return &msgFakeRows{cols: fMessageCols(), rows: rows}, nil
 
+	case strings.Contains(q, "FROM user_conversations WHERE uid = ? AND cid = ?"):
+		conv := c.db.convs[convKey{uid: argStr(args, 0), cid: argStr(args, 1)}]
+		var rows [][]driver.Value
+		if conv != nil {
+			rows = append(rows, []driver.Value{
+				conv.uid, conv.cid, int64(conv.convType), conv.peerUid, int64(conv.joinedSeq), int64(conv.leftSeq),
+				int64(conv.clearSeq), int64(conv.readSeq), int64(conv.readMsgIndex), int64(conv.pinned),
+				conv.pinnedAt, int64(conv.muted), conv.createdAt, conv.updatedAt,
+			})
+		}
+		return &msgFakeRows{cols: fConvCols(), rows: rows}, nil
+
 	case strings.Contains(q, "FROM channels WHERE cid = ?"):
 		if c.db.failGetChannel != nil {
 			return nil, c.db.failGetChannel
@@ -884,6 +914,13 @@ func fChannelCols() []string {
 		"cid", "type", "name", "avatar", "notice", "extra", "owner_uid", "member_count",
 		"max_members", "mute_all", "invite_mode", "status", "max_seq", "min_seq",
 		"msg_count", "last_msg_seq", "last_msg_at", "create_req_id", "created_at", "updated_at",
+	}
+}
+
+func fConvCols() []string {
+	return []string{
+		"uid", "cid", "conv_type", "peer_uid", "joined_seq", "left_seq", "clear_seq",
+		"read_seq", "read_msg_index", "pinned", "pinned_at", "muted", "created_at", "updated_at",
 	}
 }
 
