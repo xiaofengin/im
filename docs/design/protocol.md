@@ -386,6 +386,8 @@ token 由业务服务器通过 REST `POST /users/{uid}/token` 签发，客户端
 
 `EDIT_MSG` 仅允许消息作者编辑状态正常的文本消息；自定义消息由 `gateway.client.custom_edit_enabled` 控制（默认关闭）。编辑时限由 `gateway.client.edit_window_sec` 控制（默认 900 秒，0 表示禁止编辑），到达边界时刻仍可编辑。事务内锁消息并重复校验后递增 `version`、写入 `edited_at`，再分配新频道 seq 写入 `message.edited`；该事件不改变 `msg_count`、未读数或 `last_msg_seq`，在线成员实时接收，离线成员通过 301 恢复。
 
+`RECALL_MSG` 允许消息作者在 `gateway.client.recall_window_sec`（默认 120 秒，0 表示禁止本人撤回）内撤回；群主和群管理员（role 2/3）不受作者与时限限制。事务内锁消息并重复校验后将 `status` 置为 2、`content` 置空，再分配新频道 seq 写入 `message.recalled`。ACK 的 `seq` 是撤回事件的新 seq，载荷中的 `seq` 才是目标消息；撤回不改变未读统计，重复撤回返回 20007。
+
 所有内容都带 `extra`（bytes），业务扩展用，SDK 只透传。客户端遇到不认识的 type，显示「当前版本不支持此消息」，不能丢弃，也不能崩溃。
 
 群内的成员变化、改名等提示（「A 邀请 B 加入群聊」）**不是消息**，由客户端根据会话事件 110~122 生成，不计入未读。

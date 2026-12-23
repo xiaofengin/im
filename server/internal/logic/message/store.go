@@ -39,6 +39,8 @@ type Store interface {
 	SendMessage(ctx context.Context, in SendInput) (*SendOutput, error)
 	// EditMessage 在一个事务内校验并更新消息、分配事件 seq 并写入编辑事件。
 	EditMessage(ctx context.Context, in EditInput) (*EditOutput, error)
+	// RecallMessage 在一个事务内撤回消息并写入撤回事件。
+	RecallMessage(ctx context.Context, in RecallInput) (*RecallOutput, error)
 }
 
 // SendInput 是一次消息落库的输入。
@@ -77,6 +79,20 @@ type EditOutput struct {
 	EventSeq uint64
 	Version  uint32
 	EditedAt int64
+	Event    *eventv1.Event
+}
+
+type RecallInput struct {
+	CID             string
+	Seq             uint64
+	OperatorUID     string
+	Now             int64
+	RecallWindowSec uint32
+	Unlimited       bool
+}
+
+type RecallOutput struct {
+	EventSeq uint64
 	Event    *eventv1.Event
 }
 
@@ -339,6 +355,60 @@ func (s *MySQLStore) EditMessage(ctx context.Context, in EditInput) (*EditOutput
 		return nil, fmt.Errorf("message: 提交编辑事务: %w", err)
 	}
 	return &EditOutput{EventSeq: eventSeq, Version: version, EditedAt: in.Now, Event: event}, nil
+}
+
+func (s *MySQLStore) RecallMessage(ctx context.Context, in RecallInput) (*RecallOutput, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, fmt.Errorf("message: 开启撤回事务: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := sqlcgen.New(tx)
+	m, err := q.GetMessageBySeqForUpdate(ctx, sqlcgen.GetMessageBySeqForUpdateParams{Cid: in.CID, Seq: in.Seq})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errs.ErrMsgNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("message: 锁定撤回消息(%s, %d): %w", in.CID, in.Seq, err)
+	}
+	if err := validateRecallableMessage(&m, in.OperatorUID, in.Now, in.RecallWindowSec, in.Unlimited); err != nil {
+		return nil, err
+	}
+	rows, err := q.RecallMessage(ctx, sqlcgen.RecallMessageParams{UpdatedAt: in.Now, Cid: in.CID, Seq: in.Seq})
+	if err != nil {
+		return nil, fmt.Errorf("message: 撤回消息: %w", err)
+	}
+	if rows != 1 {
+		return nil, errs.ErrMsgGone
+	}
+	eventSeq, err := s.alloc.AllocChannelSeq(ctx, tx, in.CID)
+	if err != nil {
+		return nil, err
+	}
+	event := &eventv1.Event{
+		Type:        eventv1.EventType_EVENT_MESSAGE_RECALLED,
+		Cid:         in.CID,
+		ChannelSeq:  eventSeq,
+		OperatorUid: in.OperatorUID,
+		CreatedAt:   in.Now,
+		Payload: &eventv1.Event_MessageRecalled{MessageRecalled: &eventv1.MessageRecalled{
+			Seq: in.Seq,
+		}},
+	}
+	payload, err := proto.Marshal(event)
+	if err != nil {
+		return nil, fmt.Errorf("message: 序列化 message.recalled 事件: %w", err)
+	}
+	if err := q.InsertChannelEvent(ctx, sqlcgen.InsertChannelEventParams{
+		Cid: in.CID, Seq: eventSeq, Type: int16(eventv1.EventType_EVENT_MESSAGE_RECALLED),
+		OperatorUid: in.OperatorUID, Payload: payload, CreatedAt: in.Now,
+	}); err != nil {
+		return nil, fmt.Errorf("message: 写入撤回事件: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("message: 提交撤回事务: %w", err)
+	}
+	return &RecallOutput{EventSeq: eventSeq, Event: event}, nil
 }
 
 func isDuplicateKey(err error) bool {
