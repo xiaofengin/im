@@ -37,6 +37,27 @@ func (s *Store) InsertMessages(ctx context.Context, messages []Message) error {
 	})
 }
 
+// UpdateMessage 按幂等键更新单条消息，并同步全文索引。
+func (s *Store) UpdateMessage(ctx context.Context, m *Message) error {
+	if m == nil || m.CID == "" || m.ClientMsgID == "" || m.SenderUID == "" {
+		return errors.New("store: 消息 cid/client_msg_id/sender_uid 不能为空")
+	}
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE messages SET seq=?,msg_id=?,content=?,status=?,send_status=?,
+			version=?,msg_index=?,hidden=?,local_extra=?,edited_at=?,created_at=?
+			WHERE cid=? AND client_msg_id=? AND sender_uid=?`,
+			m.Seq, m.MsgID, m.Content, m.Status, m.SendStatus, m.Version, m.MsgIndex,
+			boolInt(m.Hidden), m.LocalExtra, m.EditedAt, m.CreatedAt, m.CID, m.ClientMsgID, m.SenderUID)
+		if err != nil {
+			return fmt.Errorf("store: 更新消息 %s/%s: %w", m.CID, m.ClientMsgID, err)
+		}
+		if affected, err := result.RowsAffected(); err == nil && affected == 0 {
+			return sql.ErrNoRows
+		}
+		return syncMessageTextIndex(ctx, tx, *m)
+	})
+}
+
 // GetMessage 按会话与服务端 seq 查询消息。
 func (s *Store) GetMessage(ctx context.Context, cid string, seq uint64) (*Message, error) {
 	if s == nil || s.db == nil {
