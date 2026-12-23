@@ -152,7 +152,7 @@ func (f *fakeStore) MarkRead(ctx context.Context, in MarkReadInput) (*MarkReadRe
 	if target > ch.MaxSeq {
 		target = ch.MaxSeq
 	}
-	if target == 0 || target <= conv.ReadSeq {
+	if target == 0 || target < conv.ReadSeq {
 		return &MarkReadResult{ConvType: convType, ReadSeq: conv.ReadSeq, ReadMsgIndex: conv.ReadMsgIndex}, nil
 	}
 	msgIndex := target
@@ -161,6 +161,9 @@ func (f *fakeStore) MarkRead(ctx context.Context, in MarkReadInput) (*MarkReadRe
 	}
 	if msgIndex < conv.ReadMsgIndex {
 		msgIndex = conv.ReadMsgIndex
+	}
+	if target == conv.ReadSeq && msgIndex <= conv.ReadMsgIndex {
+		return &MarkReadResult{ConvType: convType, ReadSeq: conv.ReadSeq, ReadMsgIndex: conv.ReadMsgIndex}, nil
 	}
 	conv.ReadSeq = target
 	conv.ReadMsgIndex = msgIndex
@@ -724,6 +727,25 @@ func TestMarkReadBelowPersistedNoFlush(t *testing.T) {
 	if n != 0 {
 		t.Errorf("已读位置未前进不应落库，调用 %d 次", n)
 	}
+}
+
+func TestMarkReadSameSeqAdvancesMsgIndex(t *testing.T) {
+	env := newTestEnv(t, 10*time.Millisecond, nil)
+	cid := "s:alice:bob"
+	env.seedSingle(cid, "alice", "bob", 1, 1)
+	env.store.addConv("alice", cid, channelv1.ConvType_CONV_TYPE_SINGLE, 1, 0, 0)
+
+	resp, err := env.svc.MarkRead(context.Background(), "alice", &messagev1.MarkReadReq{Cid: cid, Seq: 1})
+	if err != nil || resp.ReadSeq != 1 {
+		t.Fatalf("resp=%+v err=%v", resp, err)
+	}
+	waitFor(t, 2*time.Second, "同 seq 的 msg_index 落库", func() bool {
+		env.store.mu.Lock()
+		defer env.store.mu.Unlock()
+		conv := env.store.convs[convKey{"alice", cid}]
+		return len(env.store.markCalls) == 1 && conv.ReadSeq == 1 && conv.ReadMsgIndex == 1
+	})
+	waitFor(t, 2*time.Second, "本人与对方已读事件", func() bool { return env.pub.count() == 2 })
 }
 
 func TestMarkReadUsesHigherPending(t *testing.T) {

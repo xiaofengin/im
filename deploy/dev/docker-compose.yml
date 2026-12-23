@@ -115,7 +115,7 @@ services:
   # ADVERTISED_LISTENERS 必须是客户端可达地址（127.0.0.1），否则报 leader not available。
   # =========================================================================
   kafka:
-    image: apache/kafka:3.9.0
+    image: apache/kafka:3.9.1
     container_name: im-kafka
     restart: unless-stopped
     environment:

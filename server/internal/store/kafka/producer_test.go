@@ -128,7 +128,7 @@ func TestNewProducerValidationAndDefaults(t *testing.T) {
 func TestPublishChannelEvent(t *testing.T) {
 	f := &fakeKgo{}
 	p := newFakeProducer(f, discardLogger())
-	ctx := context.WithValue(context.Background(), ctxKey("k"), "v")
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey("k"), "v"))
 	ev := &eventv1.Event{
 		Type:        eventv1.EventType_EVENT_MESSAGE_NEW,
 		Cid:         "s:alice:bob",
@@ -156,8 +156,12 @@ func TestPublishChannelEvent(t *testing.T) {
 	if !proto.Equal(&got, ev) {
 		t.Errorf("value = %v, want %v", &got, ev)
 	}
-	if ctxs[0] != ctx {
-		t.Error("Produce 应使用调用方 ctx")
+	cancel()
+	if ctxs[0].Value(ctxKey("k")) != "v" {
+		t.Error("Produce 应保留调用方 ctx values")
+	}
+	if ctxs[0].Err() != nil {
+		t.Error("异步入队后，投递不应随调用方取消而取消")
 	}
 }
 

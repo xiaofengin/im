@@ -103,6 +103,7 @@ func NewProducer(opts Options) (*Producer, error) {
 		kgo.SeedBrokers(brokers...),
 		kgo.ClientID(clientID),
 		kgo.ProducerLinger(defaultProducerLinge),
+		kgo.AllowAutoTopicCreation(),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("kafka: 创建客户端: %w", err)
@@ -161,7 +162,8 @@ func (p *Producer) produce(ctx context.Context, topic string, key, value []byte,
 		ctx = context.Background()
 	}
 	rec := &kgo.Record{Topic: topic, Key: key, Value: value}
-	p.client.Produce(ctx, rec, func(r *kgo.Record, err error) {
+	// 请求 ctx 常在本函数返回后取消；异步投递必须存活到 broker 确认或 Close Flush。
+	p.client.Produce(context.WithoutCancel(ctx), rec, func(r *kgo.Record, err error) {
 		if err == nil {
 			return
 		}

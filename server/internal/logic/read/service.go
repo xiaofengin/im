@@ -214,7 +214,7 @@ func (s *Service) MarkRead(ctx context.Context, uid string, req *messagev1.MarkR
 	if conv.ReadSeq > readSeq {
 		readSeq = conv.ReadSeq
 	}
-	if merged > conv.ReadSeq {
+	if merged > conv.ReadSeq || (merged == conv.ReadSeq && conv.ReadMsgIndex < ch.MsgCount) {
 		s.schedule(uid, req.Cid)
 	}
 	return &messagev1.MarkReadResp{Cid: req.Cid, ReadSeq: readSeq}, nil

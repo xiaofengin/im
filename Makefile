@@ -79,6 +79,7 @@ test: ## 单元测试（含 -race）
 .PHONY: test-integration
 test-integration: ## 集成测试（需要先 make dev-up）
 	cd $(SERVER_DIR) && IM_TEST_INTEGRATION=1 go test -race -count=1 -tags=integration ./test/integration/...
+	cd $(ROOT)/tools/imcli && IM_TEST_INTEGRATION=1 go test -race -count=1 -tags=integration ./...
 
 .PHONY: cover
 cover: ## 生成覆盖率报告

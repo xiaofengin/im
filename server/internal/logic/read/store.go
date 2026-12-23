@@ -155,7 +155,7 @@ func (s *MySQLStore) MarkRead(ctx context.Context, in MarkReadInput) (*MarkReadR
 	if target > ch.MaxSeq {
 		target = ch.MaxSeq
 	}
-	if target == 0 || target <= conv.ReadSeq {
+	if target == 0 || target < conv.ReadSeq {
 		return &MarkReadResult{
 			ConvType:     convType,
 			ReadSeq:      conv.ReadSeq,
@@ -181,6 +181,13 @@ func (s *MySQLStore) MarkRead(ctx context.Context, in MarkReadInput) (*MarkReadR
 	}
 	if msgIndex > ch.MsgCount {
 		msgIndex = ch.MsgCount
+	}
+	if target == conv.ReadSeq && msgIndex <= conv.ReadMsgIndex {
+		return &MarkReadResult{
+			ConvType:     convType,
+			ReadSeq:      conv.ReadSeq,
+			ReadMsgIndex: conv.ReadMsgIndex,
+		}, nil
 	}
 
 	if err := q.AdvanceConversationRead(ctx, sqlcgen.AdvanceConversationReadParams{

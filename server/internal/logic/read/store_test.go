@@ -773,6 +773,31 @@ func TestMySQLStoreMarkReadBasic(t *testing.T) {
 	}
 }
 
+func TestMySQLStoreMarkReadSameSeqAdvancesMsgIndex(t *testing.T) {
+	store, _, fdb := newFakeReadStore(t)
+	ctx := context.Background()
+	cid := "s:alice:bob"
+	fdb.seedChannel(cid, 1, 1, 1)
+	fdb.seedConv("alice", cid, 1, "bob", 1, 0, 0)
+	fdb.seedMessage(cid, 1, 1)
+
+	res, err := store.MarkRead(ctx, MarkReadInput{UID: "alice", CID: cid, Seq: 1, Now: 100})
+	if err != nil || !res.Applied || res.ReadSeq != 1 || res.ReadMsgIndex != 1 {
+		t.Fatalf("同 seq 推进 msg_index = %+v, %v", res, err)
+	}
+	conv, _ := fdb.convOf("alice", cid)
+	if conv.readSeq != 1 || conv.readMsgIndex != 1 {
+		t.Fatalf("落库状态 = %+v", conv)
+	}
+	res, err = store.MarkRead(ctx, MarkReadInput{UID: "alice", CID: cid, Seq: 1, Now: 200})
+	if err != nil || res.Applied {
+		t.Fatalf("完全未推进时应无操作 = %+v, %v", res, err)
+	}
+	if fdb.seqOf("alice") != 1 || len(fdb.eventsOf("alice")) != 1 {
+		t.Fatal("重复上报不应分配 user_seq 或写事件")
+	}
+}
+
 func TestMySQLStoreMarkReadTailAndClamp(t *testing.T) {
 	store, _, fdb := newFakeReadStore(t)
 	ctx := context.Background()
