@@ -310,6 +310,20 @@ func (q *Queries) GetChannelMember(ctx context.Context, arg GetChannelMemberPara
 	return i, err
 }
 
+const getChannelMemberVersion = `-- name: GetChannelMemberVersion :one
+SELECT COALESCE(MAX(seq), 0) AS member_version
+FROM channel_events
+WHERE cid = ? AND type IN (120, 121, 122)
+`
+
+// 成员列表版本：使用最近一条成员事件 seq，不额外维护版本字段。
+func (q *Queries) GetChannelMemberVersion(ctx context.Context, cid string) (interface{}, error) {
+	row := q.db.QueryRowContext(ctx, getChannelMemberVersion, cid)
+	var member_version interface{}
+	err := row.Scan(&member_version)
+	return member_version, err
+}
+
 const getChannels = `-- name: GetChannels :many
 SELECT cid, type, name, avatar, notice, extra, owner_uid, member_count, max_members,
        mute_all, invite_mode, status, max_seq, min_seq, msg_count, last_msg_seq,

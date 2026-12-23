@@ -137,5 +137,11 @@ UPDATE channel_members SET muted_until = ? WHERE cid = ? AND uid = ?;
 -- 在线扩散（fanout）等只读成员 uid 的场景，按 uid 排序保证输出稳定。
 SELECT uid FROM channel_members WHERE cid = ? ORDER BY uid;
 
+-- name: GetChannelMemberVersion :one
+-- 成员列表版本：使用最近一条成员事件 seq，不额外维护版本字段。
+SELECT COALESCE(MAX(seq), 0) AS member_version
+FROM channel_events
+WHERE cid = ? AND type IN (120, 121, 122);
+
 -- name: CountChannelMembers :one
 SELECT COUNT(*) AS member_count FROM channel_members WHERE cid = ?;

@@ -138,6 +138,8 @@ message Frame {
 
 群已读回执：GET_READ_RECEIPT 仅群成员可调用，目标消息必须存在且 `read_receipts=true`。按 `left_seq=0 AND read_seq>=目标seq` 统计当前成员，已退出成员不计入；发送者发送消息时自动推进自己的已读位置。成员数不超过 `full_push_threshold`（或阈值 0）时返回按 uid 排序的 `read_uids`，超过阈值时名单为空，仅返回 read_count/unread_count。
 
+群资料与成员版本：GET_GROUP 返回完整 GroupInfo，GET_MEMBERS 按 `role DESC, joined_at` 分页，limit 默认/上限 200，cursor 为下一页 offset。`member_version` 定义为最近一条成员事件（120/121/122）的 channel_seq，无变化时为 0，不新增表字段。客户端先分页拉取全量成员及版本，再按成员事件增量应用新增、移除、角色和禁言变化；群满、角色和禁言的实际变更都会推进版本，重复操作不推进。
+
 ### 4.6 用户（7xx）
 
 | cmd | 名称 | 方向 | 请求体 | 响应体 | 权限 | 说明 |

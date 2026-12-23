@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"google.golang.org/protobuf/proto"
 
@@ -22,6 +23,8 @@ type Store interface {
 	Channel(ctx context.Context, cid string) (*sqlcgen.Channel, error)
 	ChannelMember(ctx context.Context, cid, uid string) (*sqlcgen.ChannelMember, error)
 	ListChannelMemberUIDs(ctx context.Context, cid string) ([]string, error)
+	MemberVersion(ctx context.Context, cid string) (uint64, error)
+	ListMembers(ctx context.Context, cid string, limit, offset int) ([]sqlcgen.ChannelMember, error)
 	CreateGroup(ctx context.Context, in CreateInput) (*CreateResult, error)
 	UpdateGroup(ctx context.Context, in UpdateInput) (*EventResult, error)
 	DismissGroup(ctx context.Context, in AdminInput) (*EventResult, error)
@@ -186,6 +189,46 @@ func (s *MySQLStore) ListChannelMemberUIDs(ctx context.Context, cid string) ([]s
 		return nil, fmt.Errorf("group: 查询群成员列表 %s: %w", cid, err)
 	}
 	return uids, nil
+}
+
+func (s *MySQLStore) MemberVersion(ctx context.Context, cid string) (uint64, error) {
+	value, err := sqlcgen.New(s.db).GetChannelMemberVersion(ctx, cid)
+	if err != nil {
+		return 0, fmt.Errorf("group: 查询成员版本 %s: %w", cid, err)
+	}
+	switch v := value.(type) {
+	case int64:
+		if v < 0 {
+			return 0, fmt.Errorf("group: 成员版本为负数 %d", v)
+		}
+		return uint64(v), nil
+	case uint64:
+		return v, nil
+	case []byte:
+		parsed, err := strconv.ParseUint(string(v), 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("group: 解析成员版本 %q: %w", string(v), err)
+		}
+		return parsed, nil
+	case string:
+		parsed, err := strconv.ParseUint(v, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("group: 解析成员版本 %q: %w", v, err)
+		}
+		return parsed, nil
+	default:
+		return 0, fmt.Errorf("group: 成员版本类型异常 %T", value)
+	}
+}
+
+func (s *MySQLStore) ListMembers(ctx context.Context, cid string, limit, offset int) ([]sqlcgen.ChannelMember, error) {
+	members, err := sqlcgen.New(s.db).ListChannelMembers(ctx, sqlcgen.ListChannelMembersParams{
+		Cid: cid, Limit: int32(limit), Offset: int32(offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("group: 分页查询成员 %s: %w", cid, err)
+	}
+	return members, nil
 }
 
 func (s *MySQLStore) CreateGroup(ctx context.Context, in CreateInput) (*CreateResult, error) {

@@ -67,6 +67,7 @@ message GroupInfo {
   uint32 status = 10;          // 1=正常 2=已解散
   bytes extra = 11;
   int64 created_at = 12;
+  uint64 member_version = 13; // 最近一条成员事件(120/121/122)的 channel_seq；0=无变化
 }
 
 // 群成员。
@@ -170,6 +171,7 @@ message GetMembersReq {
 message GetMembersResp {
   repeated GroupMember members = 1;
   string next_cursor = 2;
+  uint64 member_version = 3; // 拉取此页时的成员版本；之后用 120/121/122 增量更新
 }
 
 // GET_CONVERSATION (cmd 303)

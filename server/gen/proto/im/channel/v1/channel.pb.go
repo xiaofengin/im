@@ -360,6 +360,7 @@ type GroupInfo struct {
 	Status        uint32                 `protobuf:"varint,10,opt,name=status,proto3" json:"status,omitempty"` // 1=正常 2=已解散
 	Extra         []byte                 `protobuf:"bytes,11,opt,name=extra,proto3" json:"extra,omitempty"`
 	CreatedAt     int64                  `protobuf:"varint,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	MemberVersion uint64                 `protobuf:"varint,13,opt,name=member_version,json=memberVersion,proto3" json:"member_version,omitempty"` // 最近一条成员事件(120/121/122)的 channel_seq；0=无变化
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -474,6 +475,13 @@ func (x *GroupInfo) GetExtra() []byte {
 func (x *GroupInfo) GetCreatedAt() int64 {
 	if x != nil {
 		return x.CreatedAt
+	}
+	return 0
+}
+
+func (x *GroupInfo) GetMemberVersion() uint64 {
+	if x != nil {
+		return x.MemberVersion
 	}
 	return 0
 }
@@ -1405,6 +1413,7 @@ type GetMembersResp struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Members       []*GroupMember         `protobuf:"bytes,1,rep,name=members,proto3" json:"members,omitempty"`
 	NextCursor    string                 `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	MemberVersion uint64                 `protobuf:"varint,3,opt,name=member_version,json=memberVersion,proto3" json:"member_version,omitempty"` // 拉取此页时的成员版本；之后用 120/121/122 增量更新
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1451,6 +1460,13 @@ func (x *GetMembersResp) GetNextCursor() string {
 		return x.NextCursor
 	}
 	return ""
+}
+
+func (x *GetMembersResp) GetMemberVersion() uint64 {
+	if x != nil {
+		return x.MemberVersion
+	}
+	return 0
 }
 
 // GET_CONVERSATION (cmd 303)
@@ -1533,7 +1549,7 @@ const file_im_channel_v1_channel_proto_rawDesc = "" +
 	"\tpinned_at\x18\x19 \x01(\x03R\bpinnedAt\x12\x14\n" +
 	"\x05muted\x18\x1a \x01(\bR\x05muted\x121\n" +
 	"\blast_msg\x18\x1b \x01(\v2\x16.im.message.v1.MessageR\alastMsg\x12\x1e\n" +
-	"\vlast_msg_at\x18\x1c \x01(\x03R\tlastMsgAt\"\xcb\x02\n" +
+	"\vlast_msg_at\x18\x1c \x01(\x03R\tlastMsgAt\"\xf2\x02\n" +
 	"\tGroupInfo\x12\x10\n" +
 	"\x03cid\x18\x01 \x01(\tR\x03cid\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -1550,7 +1566,8 @@ const file_im_channel_v1_channel_proto_rawDesc = "" +
 	" \x01(\rR\x06status\x12\x14\n" +
 	"\x05extra\x18\v \x01(\fR\x05extra\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\f \x01(\x03R\tcreatedAt\"\x92\x01\n" +
+	"created_at\x18\f \x01(\x03R\tcreatedAt\x12%\n" +
+	"\x0emember_version\x18\r \x01(\x04R\rmemberVersion\"\x92\x01\n" +
 	"\vGroupMember\x12\x10\n" +
 	"\x03uid\x18\x01 \x01(\tR\x03uid\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\rR\x04role\x12\x1f\n" +
@@ -1616,11 +1633,12 @@ const file_im_channel_v1_channel_proto_rawDesc = "" +
 	"\rGetMembersReq\x12\x10\n" +
 	"\x03cid\x18\x01 \x01(\tR\x03cid\x12\x16\n" +
 	"\x06cursor\x18\x02 \x01(\tR\x06cursor\x12\x14\n" +
-	"\x05limit\x18\x03 \x01(\rR\x05limit\"g\n" +
+	"\x05limit\x18\x03 \x01(\rR\x05limit\"\x8e\x01\n" +
 	"\x0eGetMembersResp\x124\n" +
 	"\amembers\x18\x01 \x03(\v2\x1a.im.channel.v1.GroupMemberR\amembers\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
-	"nextCursor\"&\n" +
+	"nextCursor\x12%\n" +
+	"\x0emember_version\x18\x03 \x01(\x04R\rmemberVersion\"&\n" +
 	"\x12GetConversationReq\x12\x10\n" +
 	"\x03cid\x18\x01 \x01(\tR\x03cid*z\n" +
 	"\bConvType\x12\x19\n" +

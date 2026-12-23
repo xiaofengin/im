@@ -49,6 +49,10 @@ func (fakeStore) ChannelMember(context.Context, string, string) (*sqlcgen.Channe
 func (fakeStore) ListChannelMemberUIDs(context.Context, string) ([]string, error) {
 	return nil, nil
 }
+func (fakeStore) MemberVersion(context.Context, string) (uint64, error) { return 0, nil }
+func (fakeStore) ListMembers(context.Context, string, int, int) ([]sqlcgen.ChannelMember, error) {
+	return nil, nil
+}
 func (fakeStore) CreateGroup(_ context.Context, in CreateInput) (*CreateResult, error) {
 	return &CreateResult{Created: true, Channel: &sqlcgen.Channel{
 		Cid: in.CID, Type: 2, Name: in.Name, OwnerUid: in.OwnerUID, Status: 1,

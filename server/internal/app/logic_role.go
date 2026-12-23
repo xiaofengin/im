@@ -354,6 +354,8 @@ func (r *logicRole) Start(ctx context.Context) error {
 		framev1.Cmd_CMD_SET_MEMBER_ROLE: groupSvc.HandleSetMemberRole,
 		framev1.Cmd_CMD_MUTE_MEMBER:     groupSvc.HandleMuteMember,
 		framev1.Cmd_CMD_MUTE_ALL:        groupSvc.HandleMuteAll,
+		framev1.Cmd_CMD_GET_GROUP:       groupSvc.HandleGetGroup,
+		framev1.Cmd_CMD_GET_MEMBERS:     groupSvc.HandleGetMembers,
 	} {
 		if err := srv.Register(cmd, h); err != nil {
 			return fail(fmt.Errorf("logic: 注册群管理处理器 %v: %w", cmd, err))
