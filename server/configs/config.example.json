@@ -139,6 +139,7 @@
     "client": {
       "recall_window_sec": 120,
       "edit_window_sec": 900,
+      "custom_edit_enabled": false,
       "text_max_len": 5000,
       "group_full_push_threshold": 1000
     }

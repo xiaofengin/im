@@ -305,6 +305,9 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err := srv.Register(framev1.Cmd_CMD_SEND_MSG, msgSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 SEND_MSG 处理器: %w", err))
 	}
+	if err := srv.Register(framev1.Cmd_CMD_EDIT_MSG, msgSvc.HandleEdit); err != nil {
+		return fail(fmt.Errorf("logic: 注册 EDIT_MSG 处理器: %w", err))
+	}
 	if err := srv.Register(framev1.Cmd_CMD_MARK_READ, readSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 MARK_READ 处理器: %w", err))
 	}

@@ -148,6 +148,8 @@ type msgFakeDB struct {
 	failGetChannel    error
 	failGetMember     error
 	failGetByClient   error
+	failGetMessage    error
+	failEditMessage   error
 }
 
 func newMsgFakeDB() *msgFakeDB {
@@ -499,6 +501,20 @@ func (c *msgFakeConn) ExecContext(ctx context.Context, query string, args []driv
 		c.lastID = int64(seq)
 		return driver.RowsAffected(1), nil
 
+	case strings.Contains(q, "AllocChannelSeq"):
+		if len(args) != 2 {
+			return nil, fmt.Errorf("AllocChannelSeq 参数个数 = %d", len(args))
+		}
+		updatedAt, cid := argInt(args, 0), argStr(args, 1)
+		ch := c.db.channels[cid]
+		if ch == nil || ch.status != 1 {
+			return driver.RowsAffected(0), nil
+		}
+		ch.maxSeq++
+		ch.updatedAt = updatedAt
+		c.lastID = int64(ch.maxSeq)
+		return driver.RowsAffected(1), nil
+
 	case strings.Contains(q, "InsertChannelEvent"):
 		if len(args) != 6 {
 			return nil, fmt.Errorf("InsertChannelEvent 参数个数 = %d", len(args))
@@ -546,6 +562,24 @@ func (c *msgFakeConn) ExecContext(ctx context.Context, query string, args []driv
 			status: 1, version: 0, msgIndex: uint64(argInt(args, 7)),
 			editedAt: 0, createdAt: argInt(args, 8), updatedAt: argInt(args, 9),
 		}
+		return driver.RowsAffected(1), nil
+
+	case strings.Contains(q, "SET content = ?, version = version + 1"):
+		if len(args) != 6 {
+			return nil, fmt.Errorf("EditMessage 参数个数 = %d", len(args))
+		}
+		if c.db.failEditMessage != nil {
+			return nil, c.db.failEditMessage
+		}
+		key := msgKey{cid: argStr(args, 3), seq: uint64(argInt(args, 4))}
+		m := c.db.messages[key]
+		if m == nil || m.status != 1 || m.senderUid != argStr(args, 5) {
+			return driver.RowsAffected(0), nil
+		}
+		m.content = argNullString(args, 0)
+		m.version++
+		m.editedAt = argInt(args, 1)
+		m.updatedAt = argInt(args, 2)
 		return driver.RowsAffected(1), nil
 
 	case strings.Contains(q, "AdvanceConversationRead"):
@@ -619,6 +653,17 @@ func (c *msgFakeConn) QueryContext(ctx context.Context, query string, args []dri
 			cols: []string{"cid", "uid", "role", "muted_until", "inviter_uid", "joined_seq", "joined_at"},
 			rows: rows,
 		}, nil
+
+	case strings.Contains(q, "FROM messages WHERE cid = ? AND seq = ?"):
+		if c.db.failGetMessage != nil {
+			return nil, c.db.failGetMessage
+		}
+		m := c.db.messages[msgKey{cid: argStr(args, 0), seq: uint64(argInt(args, 1))}]
+		var rows [][]driver.Value
+		if m != nil {
+			rows = append(rows, fMessageRow(m))
+		}
+		return &msgFakeRows{cols: fMessageCols(), rows: rows}, nil
 
 	case strings.Contains(q, "FROM messages WHERE cid = ? AND sender_uid = ? AND client_msg_id = ?"):
 		if c.db.failGetByClient != nil {

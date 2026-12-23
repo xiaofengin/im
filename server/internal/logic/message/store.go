@@ -9,10 +9,12 @@ import (
 	mysqlDriver "github.com/go-sql-driver/mysql"
 	"google.golang.org/protobuf/proto"
 
+	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	eventv1 "github.com/xiaofeng/im/server/gen/proto/im/event/v1"
 	messagev1 "github.com/xiaofeng/im/server/gen/proto/im/message/v1"
 	"github.com/xiaofeng/im/server/internal/logic/seqgen"
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
+	"github.com/xiaofeng/im/server/pkg/errs"
 )
 
 // ErrDuplicateKey 表示写入 messages 时命中唯一索引（uk_client 并发幂等键，
@@ -27,12 +29,16 @@ type Store interface {
 	FindMessageByClientID(ctx context.Context, cid, senderUID, clientMsgID string) (*sqlcgen.Message, error)
 	// GetChannel 查询会话；不存在返回 (nil, nil)。
 	GetChannel(ctx context.Context, cid string) (*sqlcgen.Channel, error)
+	// GetMessageBySeq 查询目标消息；不存在返回 (nil, nil)。
+	GetMessageBySeq(ctx context.Context, cid string, seq uint64) (*sqlcgen.Message, error)
 	// GetChannelMember 查询群成员；不存在返回 (nil, nil)。
 	GetChannelMember(ctx context.Context, cid, uid string) (*sqlcgen.ChannelMember, error)
 	// ListChannelMemberUIDs 返回群成员 uid 列表（按 uid 排序），用于在线扩散。
 	ListChannelMemberUIDs(ctx context.Context, cid string) ([]string, error)
 	// SendMessage 在一个事务内完成 seq 分配与消息/事件/已读落库。
 	SendMessage(ctx context.Context, in SendInput) (*SendOutput, error)
+	// EditMessage 在一个事务内校验并更新消息、分配事件 seq 并写入编辑事件。
+	EditMessage(ctx context.Context, in EditInput) (*EditOutput, error)
 }
 
 // SendInput 是一次消息落库的输入。
@@ -55,6 +61,23 @@ type SendOutput struct {
 	// Event 是写入 channel_events 的完整事件，供在线扩散（fanout）直接复用，
 	// 保证实时推送与离线同步看到的是同一份事件。
 	Event *eventv1.Event
+}
+
+type EditInput struct {
+	CID               string
+	Seq               uint64
+	SenderUID         string
+	Content           []byte
+	Now               int64
+	EditWindowSec     uint32
+	CustomEditEnabled bool
+}
+
+type EditOutput struct {
+	EventSeq uint64
+	Version  uint32
+	EditedAt int64
+	Event    *eventv1.Event
 }
 
 // MySQLStore 基于 MySQL 实现 Store。发送消息时在单一 READ COMMITTED 事务内
@@ -101,6 +124,18 @@ func (s *MySQLStore) GetChannel(ctx context.Context, cid string) (*sqlcgen.Chann
 		return nil, fmt.Errorf("message: 查询会话 %s: %w", cid, err)
 	}
 	return &ch, nil
+}
+
+func (s *MySQLStore) GetMessageBySeq(ctx context.Context, cid string, seq uint64) (*sqlcgen.Message, error) {
+	q := sqlcgen.New(s.db)
+	m, err := q.GetMessageBySeq(ctx, sqlcgen.GetMessageBySeqParams{Cid: cid, Seq: seq})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("message: 查询消息(%s, %d): %w", cid, seq, err)
+	}
+	return &m, nil
 }
 
 func (s *MySQLStore) GetChannelMember(ctx context.Context, cid, uid string) (*sqlcgen.ChannelMember, error) {
@@ -239,6 +274,71 @@ func (s *MySQLStore) SendMessage(ctx context.Context, in SendInput) (*SendOutput
 			Payload:     &eventv1.Event_MessageNew{MessageNew: msg},
 		},
 	}, nil
+}
+
+func (s *MySQLStore) EditMessage(ctx context.Context, in EditInput) (*EditOutput, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, fmt.Errorf("message: 开启编辑事务: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := sqlcgen.New(tx)
+	m, err := q.GetMessageBySeqForUpdate(ctx, sqlcgen.GetMessageBySeqForUpdateParams{Cid: in.CID, Seq: in.Seq})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errs.ErrMsgNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("message: 锁定编辑消息(%s, %d): %w", in.CID, in.Seq, err)
+	}
+	if err := validateEditableMessage(&m, in.SenderUID, in.Now, in.EditWindowSec, in.CustomEditEnabled); err != nil {
+		return nil, err
+	}
+	if m.Version < 0 || m.Version == 1<<31-1 {
+		return nil, errs.New(commonv1.Code_CODE_INTERNAL_ERROR, "消息版本号异常")
+	}
+	rows, err := q.EditMessage(ctx, sqlcgen.EditMessageParams{
+		Content:   sql.NullString{String: string(in.Content), Valid: true},
+		EditedAt:  in.Now,
+		UpdatedAt: in.Now,
+		Cid:       in.CID,
+		Seq:       in.Seq,
+		SenderUid: in.SenderUID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("message: 更新消息内容: %w", err)
+	}
+	if rows != 1 {
+		return nil, errs.ErrMsgGone
+	}
+	version := uint32(m.Version + 1)
+	eventSeq, err := s.alloc.AllocChannelSeq(ctx, tx, in.CID)
+	if err != nil {
+		return nil, err
+	}
+	event := &eventv1.Event{
+		Type:        eventv1.EventType_EVENT_MESSAGE_EDITED,
+		Cid:         in.CID,
+		ChannelSeq:  eventSeq,
+		OperatorUid: in.SenderUID,
+		CreatedAt:   in.Now,
+		Payload: &eventv1.Event_MessageEdited{MessageEdited: &eventv1.MessageEdited{
+			Seq: in.Seq, Content: in.Content, Version: version, EditedAt: in.Now,
+		}},
+	}
+	payload, err := proto.Marshal(event)
+	if err != nil {
+		return nil, fmt.Errorf("message: 序列化 message.edited 事件: %w", err)
+	}
+	if err := q.InsertChannelEvent(ctx, sqlcgen.InsertChannelEventParams{
+		Cid: in.CID, Seq: eventSeq, Type: int16(eventv1.EventType_EVENT_MESSAGE_EDITED),
+		OperatorUid: in.SenderUID, Payload: payload, CreatedAt: in.Now,
+	}); err != nil {
+		return nil, fmt.Errorf("message: 写入编辑事件: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("message: 提交编辑事务: %w", err)
+	}
+	return &EditOutput{EventSeq: eventSeq, Version: version, EditedAt: in.Now, Event: event}, nil
 }
 
 func isDuplicateKey(err error) bool {

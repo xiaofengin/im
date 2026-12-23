@@ -363,7 +363,8 @@ type AdmitConfig struct {
 // GatewayClientConfig 是 AUTH 响应下发的客户端配置。
 type GatewayClientConfig struct {
 	RecallWindowSec        uint32 `json:"recall_window_sec"`         // 撤回时限，默认 120s
-	EditWindowSec          uint32 `json:"edit_window_sec"`           // 编辑时限，默认 900s
+	EditWindowSec          uint32 `json:"edit_window_sec"`           // 编辑时限，默认 900s；0=禁止编辑
+	CustomEditEnabled      bool   `json:"custom_edit_enabled"`       // 是否允许编辑自定义消息，默认 false
 	TextMaxLen             uint32 `json:"text_max_len"`              // 文本消息最大长度（字符），默认 5000
 	GroupFullPushThreshold uint32 `json:"group_full_push_threshold"` // 群成员超过则改发 channel.notify，默认 1000
 }
@@ -475,6 +476,7 @@ func Default() *Config {
 			Client: GatewayClientConfig{
 				RecallWindowSec:        120,
 				EditWindowSec:          900,
+				CustomEditEnabled:      false,
 				TextMaxLen:             5000,
 				GroupFullPushThreshold: 1000,
 			},

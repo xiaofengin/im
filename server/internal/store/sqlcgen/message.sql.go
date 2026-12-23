@@ -118,7 +118,7 @@ type EditMessageParams struct {
 	SenderUid string
 }
 
-// 只允许消息作者在编辑时限内修改文本类消息。
+// 只允许消息作者修改状态正常的消息；时限和可编辑类型由事务校验。
 func (q *Queries) EditMessage(ctx context.Context, arg EditMessageParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, editMessage,
 		arg.Content,
@@ -208,6 +208,41 @@ type GetMessageBySeqParams struct {
 
 func (q *Queries) GetMessageBySeq(ctx context.Context, arg GetMessageBySeqParams) (Message, error) {
 	row := q.db.QueryRowContext(ctx, getMessageBySeq, arg.Cid, arg.Seq)
+	var i Message
+	err := row.Scan(
+		&i.Cid,
+		&i.Seq,
+		&i.MsgID,
+		&i.ClientMsgID,
+		&i.SenderUid,
+		&i.Type,
+		&i.Content,
+		&i.Status,
+		&i.Version,
+		&i.MsgIndex,
+		&i.EditedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getMessageBySeqForUpdate = `-- name: GetMessageBySeqForUpdate :one
+SELECT cid, seq, msg_id, client_msg_id, sender_uid, type, content, status,
+       version, msg_index, edited_at, created_at, updated_at
+FROM messages
+WHERE cid = ? AND seq = ?
+FOR UPDATE
+`
+
+type GetMessageBySeqForUpdateParams struct {
+	Cid string
+	Seq uint64
+}
+
+// 编辑事务锁定目标消息，重新读取最新状态和版本。
+func (q *Queries) GetMessageBySeqForUpdate(ctx context.Context, arg GetMessageBySeqForUpdateParams) (Message, error) {
+	row := q.db.QueryRowContext(ctx, getMessageBySeqForUpdate, arg.Cid, arg.Seq)
 	var i Message
 	err := row.Scan(
 		&i.Cid,

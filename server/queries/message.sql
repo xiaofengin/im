@@ -29,6 +29,14 @@ SELECT cid, seq, msg_id, client_msg_id, sender_uid, type, content, status,
 FROM messages
 WHERE cid = ? AND seq = ?;
 
+-- name: GetMessageBySeqForUpdate :one
+-- 编辑事务锁定目标消息，重新读取最新状态和版本。
+SELECT cid, seq, msg_id, client_msg_id, sender_uid, type, content, status,
+       version, msg_index, edited_at, created_at, updated_at
+FROM messages
+WHERE cid = ? AND seq = ?
+FOR UPDATE;
+
 -- name: GetMessageByClientID :one
 -- 幂等：重复发送时命中 uk_client，直接返回已有的 seq / msg_id。
 SELECT cid, seq, msg_id, client_msg_id, sender_uid, type, content, status,
@@ -55,7 +63,7 @@ ORDER BY seq DESC
 LIMIT ?;
 
 -- name: EditMessage :execrows
--- 只允许消息作者在编辑时限内修改文本类消息。
+-- 只允许消息作者修改状态正常的消息；时限和可编辑类型由事务校验。
 UPDATE messages
 SET content = ?, version = version + 1, edited_at = ?, updated_at = ?
 WHERE cid = ? AND seq = ? AND status = 1 AND sender_uid = ?;
