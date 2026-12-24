@@ -16,6 +16,7 @@ func TestAPIRoleStartStop(t *testing.T) {
 	cfg.API.Listen = "127.0.0.1:0"
 	cfg.API.LogicAddrs = []string{"127.0.0.1:1"}
 	cfg.API.Keys = map[string]string{"test-key": "test-secret"}
+	cfg.MySQL.DSN = "im:im123456@tcp(127.0.0.1:3306)/im?charset=utf8mb4&parseTime=true&loc=Local"
 	role, err := NewAPIRole(Deps{Cfg: cfg})
 	if err != nil {
 		t.Fatal(err)

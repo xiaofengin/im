@@ -39,11 +39,13 @@ import (
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	eventv1 "github.com/xiaofeng/im/server/gen/proto/im/event/v1"
 	messagev1 "github.com/xiaofeng/im/server/gen/proto/im/message/v1"
+	"github.com/xiaofeng/im/server/internal/auth"
 	"github.com/xiaofeng/im/server/internal/config"
 	"github.com/xiaofeng/im/server/internal/logic"
 	"github.com/xiaofeng/im/server/internal/logic/channel"
 	"github.com/xiaofeng/im/server/internal/logic/channeltype"
 	"github.com/xiaofeng/im/server/internal/logic/seqgen"
+	"github.com/xiaofeng/im/server/internal/perm"
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
@@ -198,7 +200,7 @@ func (s *Service) Send(ctx context.Context, senderUID string, req *messagev1.Sen
 	}
 
 	// 2) 消息类型与内容校验。
-	if err := s.validateContent(req.Type, req.Content); err != nil {
+	if err := s.validateSendContent(ctx, req.Type, req.Content); err != nil {
 		return nil, err
 	}
 
@@ -394,8 +396,29 @@ func hasControl(s string) bool {
 	return false
 }
 
-// checkChannel 执行 ChannelCheck：会话状态正常、频道类型允许用户发送、发送者是成员。
+func (s *Service) validateSendContent(ctx context.Context, msgType messagev1.MsgType, content []byte) error {
+	if msgType == messagev1.MsgType_MSG_SYSTEM {
+		if perm.RoleFromContext(ctx) != auth.RoleAdmin {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "系统通知只能由服务端发送")
+		}
+		if len(content) == 0 || len(content) > maxContentBytes {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "系统通知内容长度非法")
+		}
+		var c messagev1.SystemNoticeContent
+		if err := unmarshalContent(content, &c); err != nil {
+			return err
+		}
+		if c.Text == "" && len(c.Data) == 0 {
+			return errs.New(commonv1.Code_CODE_MSG_INVALID, "系统通知 text 和 data 不能同时为空")
+		}
+		return nil
+	}
+	return s.validateContent(msgType, content)
+}
+
+// checkChannel 执行 ChannelCheck：会话状态正常、频道类型允许发送、发送者是成员（admin 可豁免类型与成员限制）。
 func (s *Service) checkChannel(ctx context.Context, senderUID string, ch *sqlcgen.Channel) error {
+	isAdmin := perm.RoleFromContext(ctx) == auth.RoleAdmin
 	if ch.Status != 1 {
 		if ch.Type == int8(channelv1.ConvType_CONV_TYPE_GROUP) {
 			return errs.ErrGroupDismissed
@@ -407,8 +430,11 @@ func (s *Service) checkChannel(ctx context.Context, senderUID string, ch *sqlcge
 	if !ok || !typ.Enabled {
 		return errs.New(commonv1.Code_CODE_MSG_FORBIDDEN, "该会话类型不允许发送消息")
 	}
-	if !typ.AllowUserSend {
+	if !typ.AllowUserSend && !isAdmin {
 		return errs.New(commonv1.Code_CODE_MSG_FORBIDDEN, "该会话类型不允许用户发送消息")
+	}
+	if isAdmin {
+		return nil
 	}
 
 	switch convType {

@@ -9,8 +9,10 @@ import (
 
 	channelv1 "github.com/xiaofeng/im/server/gen/proto/im/channel/v1"
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
+	"github.com/xiaofeng/im/server/internal/auth"
 	"github.com/xiaofeng/im/server/internal/logic"
 	"github.com/xiaofeng/im/server/internal/logic/channel"
+	"github.com/xiaofeng/im/server/internal/perm"
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
@@ -135,6 +137,9 @@ func (s *Service) readableGroup(ctx context.Context, uid, cid string) (*sqlcgen.
 	}
 	if ch.Status != 1 {
 		return nil, errs.ErrGroupDismissed
+	}
+	if perm.RoleFromContext(ctx) == auth.RoleAdmin {
+		return ch, nil
 	}
 	member, err := s.store.ChannelMember(ctx, cid, uid)
 	if err != nil {

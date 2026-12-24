@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,9 +15,10 @@ import (
 
 	"github.com/xiaofeng/im/server/internal/api"
 	"github.com/xiaofeng/im/server/internal/discovery"
+	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 )
 
-// apiRole 是 REST API 角色（P12-1）：对外提供 HMAC 鉴权、限流与 OpenAPI，
+// apiRole 是 REST API 角色（P12）：对外提供 HMAC 鉴权、限流与 OpenAPI，
 // 业务请求通过 Logic Uplink gRPC 调用同一套业务处理器。
 type apiRole struct {
 	deps Deps
@@ -24,6 +26,7 @@ type apiRole struct {
 	lifeCancel  context.CancelFunc
 	httpServer  *http.Server
 	logicClient *api.LogicClient
+	db          *sql.DB
 	etcdCli     *clientv3.Client
 	addr        string
 	fatal       chan error
@@ -67,13 +70,20 @@ func (r *apiRole) Start(ctx context.Context) error {
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	var etcdCli *clientv3.Client
 	var dir *discovery.Directory
+	cleanupNet := func() {
+		lifeCancel()
+		if etcdCli != nil {
+			_ = etcdCli.Close()
+		}
+	}
+
 	if len(conf.API.LogicAddrs) == 0 {
 		cli, err := clientv3.New(clientv3.Config{
 			Endpoints:   conf.Etcd.Endpoints,
 			DialTimeout: time.Duration(conf.Etcd.DialTimeout),
 		})
 		if err != nil {
-			lifeCancel()
+			cleanupNet()
 			return fmt.Errorf("api: 连接 etcd: %w", err)
 		}
 		etcdCli = cli
@@ -83,8 +93,7 @@ func (r *apiRole) Start(ctx context.Context) error {
 			Logger: log,
 		})
 		if err != nil {
-			_ = cli.Close()
-			lifeCancel()
+			cleanupNet()
 			return fmt.Errorf("api: 创建 Logic 服务发现: %w", err)
 		}
 		go func() {
@@ -94,28 +103,43 @@ func (r *apiRole) Start(ctx context.Context) error {
 		}()
 	}
 
+	db, err := openMySQLDB(conf.MySQL)
+	if err != nil {
+		cleanupNet()
+		return fmt.Errorf("api: 打开 MySQL: %w", err)
+	}
+	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
+	pingErr := db.PingContext(pingCtx)
+	pingCancel()
+	if pingErr != nil {
+		_ = db.Close()
+		cleanupNet()
+		return fmt.Errorf("api: MySQL 不可达: %w", pingErr)
+	}
+
 	lc := api.NewLogicClient(api.LogicClientOptions{
 		Addrs:     conf.API.LogicAddrs,
 		Directory: dir,
 		Logger:    log,
 	})
-	srv, err := api.NewServer(api.ServerOptions{Config: provider, Logic: lc})
+	mgmt := &api.ManagementHandler{DB: sqlcgen.New(db), Keys: r.deps.Auth, Logic: lc}
+	srv, err := api.NewServer(api.ServerOptions{
+		Config:      provider,
+		Logic:       lc,
+		ExtraRoutes: mgmt.Register,
+	})
 	if err != nil {
 		_ = lc.Close()
-		if etcdCli != nil {
-			_ = etcdCli.Close()
-		}
-		lifeCancel()
+		_ = db.Close()
+		cleanupNet()
 		return fmt.Errorf("api: 构建 REST 路由: %w", err)
 	}
 
 	lis, err := net.Listen("tcp", conf.API.Listen)
 	if err != nil {
 		_ = lc.Close()
-		if etcdCli != nil {
-			_ = etcdCli.Close()
-		}
-		lifeCancel()
+		_ = db.Close()
+		cleanupNet()
 		return fmt.Errorf("api: 监听 %s: %w", conf.API.Listen, err)
 	}
 
@@ -127,6 +151,7 @@ func (r *apiRole) Start(ctx context.Context) error {
 	r.lifeCancel = lifeCancel
 	r.httpServer = hs
 	r.logicClient = lc
+	r.db = db
 	r.etcdCli = etcdCli
 	r.addr = lis.Addr().String()
 	r.started = true
@@ -172,6 +197,9 @@ func (r *apiRole) Stop(ctx context.Context) error {
 	}
 	if r.etcdCli != nil {
 		_ = r.etcdCli.Close()
+	}
+	if r.db != nil {
+		_ = r.db.Close()
 	}
 	return errors.Join(errs...)
 }

@@ -9,7 +9,10 @@ import (
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	messagev1 "github.com/xiaofeng/im/server/gen/proto/im/message/v1"
 	syncv1 "github.com/xiaofeng/im/server/gen/proto/im/sync/v1"
+	"github.com/xiaofeng/im/server/internal/auth"
 	"github.com/xiaofeng/im/server/internal/logic"
+	"github.com/xiaofeng/im/server/internal/perm"
+	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
 
@@ -59,15 +62,19 @@ func (s *Service) GetMessages(ctx context.Context, uid string, req *syncv1.GetMe
 	if ch == nil {
 		return nil, errs.ErrConvNotFound
 	}
+	isAdmin := perm.RoleFromContext(ctx) == auth.RoleAdmin
 	uc, err := s.store.UserConversation(ctx, uid, req.Cid)
 	if err != nil {
 		return nil, wrapInternal(err)
 	}
-	if uc == nil {
+	if uc == nil && !isAdmin {
 		return nil, errs.ErrNotMember
 	}
+	if uc == nil {
+		uc = &sqlcgen.UserConversation{Uid: uid, Cid: req.Cid, JoinedSeq: 1}
+	}
 	resp := &syncv1.GetMessagesResp{StartSeq: visibleStart(ch.MinSeq, uc.JoinedSeq, uc.ClearSeq)}
-	if uc.LeftSeq > 0 {
+	if uc.LeftSeq > 0 && !isAdmin {
 		return resp, nil
 	}
 	rows, err := s.store.ListVisibleMessages(ctx, uid, req.Cid, direction, req.AnchorSeq, uc.ClearSeq, limit+1)
