@@ -82,3 +82,53 @@
 3. Kafka 单 broker 停机期间主链路零阻塞，在线直推独立运行，Kafka 事件内存缓冲恢复后 0 投递失败；fanout 消费监督重试避免了消费循环一次断开拖垮进程。
 4. MySQL 实例恢复后连接池约 3 秒自动恢复满额吞吐，无脏数据无重复消息。生产主从切换仍需多节点拓扑复测。
 5. 网络分区恢复后约 6 秒全量自动重连。本次演练还顺带验证了 P13 修复的 `app.Run` 停机预算与 `Consumer.Close` 限时关闭在多轮正常收尾中的稳定表现（所有保留运行到最后的进程均能优雅停机）。
+
+---
+
+## 补充演练：多节点真实切换拓扑（补做原单节点无法覆盖的三项）
+
+前 6 项演练在本报告开头记录时使用的是 dev 默认单节点中间件，因此当时以「实例停止→恢复」替代了多节点切换，并在上文「拓扑限制声明」中做了说明（保留原始声明以便追溯）。随后补起**隔离的多节点 Docker 拓扑**重新实测这三项真实切换：全部使用临时独立 Docker 网络与独立主机端口、真实编译的当前代码 `imserver`（`--roles=logic,gateway`）与真实 `imcli` WS 客户端，演练结束后自动清理所有临时容器和网络，不影响 dev 四件套。
+
+### 补充演练 7：Kafka 3-broker KRaft 多副本 Leader 切换（RF=3）
+
+- **拓扑**：3 个 `apache/kafka:3.9.1` 容器组成独立 KRaft 集群（节点 1/2/3，独立 `CLUSTER_ID`）。内部 broker 互通用 `INTERNAL` 监听（`:29092`），宿主客户端通过各 broker 独立映射端口连接 `PLAINTEXT` 监听（避免广播 `127.0.0.1` 误解析到容器内网）。Topic `im.channel.events`、`im.user.events` 预建为 **6 分区、副本因子 RF=3、`min.insync.replicas=2`**，`offsets` 与事务内部 topic 亦 RF=3 / min ISR 2。压测用独立 `fanout_group`，避免与 dev 消费组抢消息。
+- **负载**：4 个客户端各自向其单聊会话持续发消息（约 130 msg/s 稳态）。
+- **故障注入与实测结果**：
+  - 先用 `--describe` 解析 `im.channel.events` 各分区 Leader，挑选持有 **2 个 Leader 分区**的 **broker 3** 执行 **`docker kill` 硬杀**（非优雅停机）。
+  - **Leader 重选**：新集群下 KRaft 控制器与分区完成重新选主，所有 6 个分区的 Leader 均恢复为有效存活节点（不再指向 3）耗时 **10.92s**（与默认 broker session/controller 探测周期一致）。
+  - **故障期间业务连续性与零丢失**：
+    - 故障观察窗口 15s 内，客户端收到 **1,897 个消息发送 ACK**（约 **126.5 msg/s**，与基线 **130.8 msg/s** 基本持平）；
+    - **全程发送错误数 `sendErrorsTotal = 0`**（基线、杀 broker 瞬间、故障保持期均未出现发送失败——RF=3 在损失 1 副本后剩余 2 副本仍满足 `min.insync.replicas=2`）；
+    - `imserver` 进程在故障期间保持存活，WS `/healthz` 返回 200（未触发 Fatal 重启，Kafka 监督重连机制亦未遇到断流）。
+  - **副本恢复**：随后 `docker start` 重启 broker 3，轮询 `--describe` 确认 **全部 6 个分区的 ISR 集合重新恢复为 3 个副本**（故障节点追平落后日志并回到 ISR）。
+- **结果 JSON**：`leaderRecoverSec=10.92, baselineAckPerSec=130.8, outage15sAcks=1897, sendErrorsTotal=0, isrBackTo3AfterRestart=true`。
+
+### 补充演练 8：Redis 主从切换（杀 Master → 提升 Replica）
+
+- **拓扑**：同一独立 Docker 网络中的 2 个 `redis:8.6-alpine`（主 `appendonly yes` + `appendfsync everysec` + `noeviction`，从配置 `--replicaof`）。客户端 `imserver` 的 `redis.addr` 指向一个可控 TCP 代理（扮演 VIP/代理服务发现地址角色）。
+  - **架构边界如实说明**：项目当前 `newRedisClient` 为单地址/Cluster 地址客户端，未内置 Redis Sentinel 自动主节点发现；本演练的 TCP 代理模拟了生产常见的「代理/VIP 随主切换指向新主」入口（切换瞬间主动断开旧代理连接促使客户端连接池立即重连）。若生产不使用代理/VIP 而采用纯 Redis Sentinel，客户端侧需接入 Sentinel 发现模式，这一点已在代码审查中记录。
+- **前置校验**：确认主从复制链路 `master_link_status:up`，主库 `DBSIZE` 在从库同步可见（切换前从库 `DBSIZE=8` 个路由/状态 key）；另外写入标记 key `ha_sync_marker=replicated-value` 并用 `WAIT 1 3000` 确认已同步到从库。切换前 4 对在线客户端各发送 10 条消息全部成功。
+- **故障注入与实测结果**：
+  - 对主库容器执行 **`docker kill`**，随后在从库执行 **`REPLICAOF NO ONE`** 提升为独立主库，`INFO replication` 确认 `role:master`；
+  - 从库读取标记 key 仍为 `replicated-value`（**已同步数据零丢失**），路由/状态数据仍在从库可被查用；
+  - 将 TCP 代理目标切换到新主并关闭旧连接，测量从切换代理开始到 **4 个在线客户端全部恢复发送成功**的耗时：**23.9 ms**（客户端无需断开 WS 重登，直接在新 Redis 上完成路由/限流访问）；
+  - 随后的**严格无重试发送阶段**：4 个客户端每人再连续发 20 条共 **80 条全部一次发送成功、零重试**。
+
+### 补充演练 9：MySQL GTID 主从切换（杀 Primary → 提升 Replica）
+
+- **拓扑**：同一独立 Docker 网络中的 2 个 `mysql:8.4` 容器（均开启 `gtid_mode=ON`、`enforce_gtid_consistency=ON`、ROW binlog、`server-id=11/12`）。主库正常初始化 `im` 库和 `im` 用户；**从库容器只传 `MYSQL_ROOT_PASSWORD`，不预建 `im` 用户与库**（否则从库初始化自建用户后回放主库 binlog 的 `CREATE USER` 会报 1396 错误导致 SQL applier 停住——这是首跑复现并修掉的 MySQL 官方镜像初始化坑）。客户端 `imserver` 的 MySQL DSN 指向可控 TCP 代理（模拟 MySQL Router/ProxySQL/VIP 统一入口角色；切换时关闭旧代理连接促使 `database/sql` 连接池立刻重连新主）。
+- **前置校验**：IO 线程 `SERVICE_STATE=ON` 且 4 个 SQL worker 全部 `ON`；通过代理对 M1 执行 `--migrate=up` 迁移，确认 13 张表结构全部由 binlog 同步到 S1。4 个在线客户端发送 **120 条**预切换消息全部 ACK，轮询 S1 表确认 **120/120 全部复制到位**（切换前从库零落后，具备 RPO=0 条件）。
+- **故障注入与实测结果**：
+  - 对 M1 执行 **`docker kill`** 硬杀主库；
+  - 在 S1 执行 `STOP REPLICA; RESET REPLICA ALL; SET GLOBAL super_read_only=OFF; SET GLOBAL read_only=OFF;` 完成提升，确认两个 read_only 标志均为 `0`；
+  - 切换 TCP 代理指向 S1（关闭旧连接），保持原有 WS 长连接（**WS 连接不断开，只换后端数据库**）继续发送编号消息（同一 `client_msg_id` 幂等重试策略）。
+- **实测数据与核验**：
+  - 代理切换完成后首条切换后消息拿到服务端 ACK 的时延：**16.2 ms**（`firstPostAckAfterSwitchMs=16.207`）；
+  - 切换后 4 个客户端共 **80 条** `post` 消息全部成功 ACK 并持久化到新主 S1；
+  - 在新主 S1 上直接查库核验：切换前 120 条消息仍为 **120** 条（**主库已提交数据零丢失**）、切换后 80 条恰好 **80** 条、全测试前缀 `client_msg_id` 分组 `HAVING COUNT(*)>1` 重复组数为 **0**、4 个会话的 `MAX(seq)` 全部超过切换前最大值（seq 分配器在切主后延续正常、无回退或冲突）；
+  - 严格无重试阶段再发 40 条（每人 10 条）**40/40 全部一次成功**。
+- **范围说明**：本演练验证的是应用层对「代理/VIP 入口指向新主」的数据库切换容忍与数据一致性；未使用 MHA/Orchestrator 或云 RDS 自动故障转移控制器（生产可用该类编排器自动完成探测主库死亡与切 VIP 动作，应用侧行为与本演练等价）。
+
+### 三项补充演练总结
+
+Kafka 多副本 Leader 切换、Redis 主从提升切换、MySQL GTID 主从提升切换三项真实多节点切换均已在隔离多容器拓扑下实测通过，无数据丢失、无重复入库、服务进程稳定存活。所有临时容器、网络与 TCP 代理进程均已清理，dev 四件套全程未受影响。
