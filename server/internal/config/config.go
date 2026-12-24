@@ -85,14 +85,26 @@ type Config struct {
 
 // PushConfig 是离线推送角色配置（P9）。
 type PushConfig struct {
-	Enabled         bool     `json:"enabled"`
-	GroupID         string   `json:"group_id"`     // Kafka 消费组，默认 "im-push"，用户事件组为 group_id + "-user"
-	PrivacyMode     string   `json:"privacy_mode"` // full（显示正文摘要）/ hide_content（不显示正文）
-	ForegroundPush  bool     `json:"foreground_push"`
-	MergeWindow     Duration `json:"merge_window"`     // 同会话推送合并窗口，0 表示不合并
-	MaxRetries      int      `json:"max_retries"`      // 通道可重试错误最大重试次数
-	StaleTokenDays  int      `json:"stale_token_days"` // 设备超过该天数未活跃则清理残留推送 token
-	CleanupInterval Duration `json:"cleanup_interval"` // 残留 token 定时清理周期
+	Enabled         bool       `json:"enabled"`
+	GroupID         string     `json:"group_id"`     // Kafka 消费组，默认 "im-push"，用户事件组为 group_id + "-user"
+	PrivacyMode     string     `json:"privacy_mode"` // full（显示正文摘要）/ hide_content（不显示正文）
+	ForegroundPush  bool       `json:"foreground_push"`
+	MergeWindow     Duration   `json:"merge_window"`     // 同会话推送合并窗口，0 表示不合并
+	MaxRetries      int        `json:"max_retries"`      // 通道可重试错误最大重试次数
+	StaleTokenDays  int        `json:"stale_token_days"` // 设备超过该天数未活跃则清理残留推送 token
+	CleanupInterval Duration   `json:"cleanup_interval"` // 残留 token 定时清理周期
+	APNs            APNsConfig `json:"apns"`
+}
+
+// APNsConfig 是 Apple Push Notification service HTTP/2 token 认证配置。
+type APNsConfig struct {
+	KeyID          string `json:"key_id"`
+	TeamID         string `json:"team_id"`
+	PrivateKeyPath string `json:"private_key_path"`
+	PrivateKeyPEM  string `json:"private_key_pem"`
+	Topic          string `json:"topic"`      // App Bundle ID
+	Production     bool   `json:"production"` // 默认 sandbox，true 走生产域名
+	BaseURL        string `json:"base_url"`   // 可选覆盖（测试用）
 }
 
 // UploadConfig 是对象存储与文件上传配置（兼容 S3 / MinIO / OSS S3 接口）。
