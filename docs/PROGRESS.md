@@ -204,3 +204,7 @@
 ## M5 里程碑状态说明
 
 M5 定义为「推送、数据保留完成，功能冻结」。数据保留（P10-1～P10-6）与服务端/SDK 推送代码（P9-1～P9-9）均已完成并验证；P9-10 各品牌物理真机与厂商云端送达验收因外部硬件（无国内品牌手机、物理 iPhone 无线隧道掉线）与外部开发者账号/IM 分类审批未具备而客观阻塞，已在 P9-6 与 P9-10 明细中如实记录，未伪造通过。
+
+## 稳定性基础修复（P13 过程中发现并验证）
+
+修复停机偶发卡死/拖慢的根因：`app.Run` 的 `stopStarted` 原先同步直接调用 `r.Stop(stopCtx)`，一旦某个 `Stop` 内部忽略 `ctx` 阻塞（如实测中 `logic` 角色偶发在 `kafka.Consumer.Close` 等待 franz-go LeaveGroup 响应时卡住 >25s，导致 `gateway` 停止后进程触发 `优雅退出超时，强制退出`），后续角色与整个进程退出都会被拖死。现改为：① 每个 `r.Stop` 放入独立 goroutine 执行，外层用共享全局停机预算 `opts.StopTimeout` + `select` 超时放弃同步等待，超时后额外给响应 ctx 取消的正常 `Stop` 最多 200ms 收尾窗口（保证 cooperative 角色完全退出不残留并发读写竞态，死锁角色最多多花 200ms）；② `kafkastore.Consumer.Close` 底层 `kgo.Client.Close()` 放入 goroutine 并默认最多同步等待 3s（`closeTimeout` 字段可配便于测试），超时转后台继续完成并记 warn 日志。单测新增 `TestRunStopBudgetSurvivesNonCooperativeRoleStop`（两个 `Stop` 永久 `select{}` 的角色在 250ms 预算下 <2s 返回）与 `TestConsumerCloseTimeoutDoesNotBlock`（底层 `Close` 永久阻塞时 `Consumer.Close` 80ms 限时返回），`go test -race -count=3 ./internal/app/... ./internal/store/kafka/...` 全部通过。此外用临时工具实测 `-roles all`（6 个真实角色含 push/webhook/janitor）带活跃 WS 连接 SIGTERM 时 gateway 15ms 完成 drain（1 连接 closed=1）、janitor 1ms、api 15ms 干净退出，定位了交接摘要中停机超时的具体来源。

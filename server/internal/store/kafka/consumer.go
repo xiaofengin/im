@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
@@ -43,9 +44,12 @@ type ConsumerOptions struct {
 }
 
 type Consumer struct {
-	client pollClient
-	log    *slog.Logger
-	once   sync.Once
+	client       pollClient
+	log          *slog.Logger
+	group        string
+	topic        string
+	closeTimeout time.Duration
+	once         sync.Once
 }
 
 func NewConsumer(opts ConsumerOptions) (*Consumer, error) {
@@ -75,7 +79,7 @@ func NewConsumer(opts ConsumerOptions) (*Consumer, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Consumer{client: kgoPollClient{client: client}, log: log}, nil
+	return &Consumer{client: kgoPollClient{client: client}, log: log, group: groupID, topic: topic}, nil
 }
 
 func (c *Consumer) Run(ctx context.Context, handle func(context.Context, *eventv1.Event) error) error {
@@ -118,13 +122,31 @@ func (c *Consumer) RunWithKey(ctx context.Context, handle func(context.Context, 
 	}
 }
 
+// Close 关闭消费者并退出消费组。底层 franz-go Close 在重平衡或 broker 连接异常时可能阻塞数秒，
+// 此处最多同步等待 3s，超时后让 Close 在后台 goroutine 中继续完成，保证角色 Stop 不被拖死。
 func (c *Consumer) Close() {
 	if c == nil {
 		return
 	}
 	c.once.Do(func() {
-		if c.client != nil {
+		if c.client == nil {
+			return
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
 			c.client.Close()
+		}()
+		timeout := c.closeTimeout
+		if timeout <= 0 {
+			timeout = 3 * time.Second
+		}
+		t := time.NewTimer(timeout)
+		defer t.Stop()
+		select {
+		case <-done:
+		case <-t.C:
+			c.log.Warn("Kafka 消费者 Close 超过 3s，转为后台继续关闭", "topic", c.topic, "group", c.group)
 		}
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
@@ -95,5 +96,27 @@ func TestConsumerHandlerErrorDoesNotCommit(t *testing.T) {
 func TestNewConsumerValidation(t *testing.T) {
 	if _, err := NewConsumer(ConsumerOptions{}); err == nil {
 		t.Fatal("空 brokers 应报错")
+	}
+}
+
+type blockingCloseClient struct {
+	closed chan struct{}
+}
+
+func (b *blockingCloseClient) Poll(context.Context) ([]*kgo.Record, error) {
+	<-b.closed
+	return nil, context.Canceled
+}
+func (b *blockingCloseClient) MarkCommitRecords(...*kgo.Record) {}
+func (b *blockingCloseClient) Close()                           { <-b.closed }
+
+func TestConsumerCloseTimeoutDoesNotBlock(t *testing.T) {
+	bc := &blockingCloseClient{closed: make(chan struct{})}
+	defer close(bc.closed)
+	c := &Consumer{client: bc, log: discardLogger(), closeTimeout: 80 * time.Millisecond}
+	start := time.Now()
+	c.Close()
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("底层 Close 永久阻塞时 Consumer.Close 不应阻塞，耗时 %v", elapsed)
 	}
 }

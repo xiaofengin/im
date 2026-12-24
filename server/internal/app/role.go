@@ -160,15 +160,54 @@ func Run(ctx context.Context, roles []Role, log *slog.Logger, opts Options) erro
 	started := make([]Role, 0, len(roles))
 	stopStarted := func(reason string) {
 		// 反向停止：入口先关，核心最后退。
+		// 总停机预算固定为 opts.StopTimeout；单个角色 Stop 忽略 ctx 阻塞时也最多消耗到全局截止时间，
+		// 绝不无限期卡住后续角色与进程退出。
+		globalDeadline := time.Now().Add(opts.StopTimeout)
 		for i := len(started) - 1; i >= 0; i-- {
 			r := started[i]
-			stopCtx, cancel := context.WithTimeout(context.Background(), opts.StopTimeout)
-			err := r.Stop(stopCtx)
-			cancel()
-			if err != nil {
-				log.Error("角色停止失败", "role", r.Name(), "err", err, "reason", reason)
-			} else {
-				log.Info("角色已停止", "role", r.Name(), "reason", reason)
+			remaining := time.Until(globalDeadline)
+			if remaining <= 0 {
+				log.Error("角色停止超时预算耗尽，跳过等待（进程退出回收）", "role", r.Name(), "reason", reason)
+				continue
+			}
+			stopCtx, cancel := context.WithTimeout(context.Background(), remaining)
+			done := make(chan error, 1)
+			go func(role Role, c context.Context) {
+				defer func() {
+					if rec := recover(); rec != nil {
+						done <- fmt.Errorf("Stop panic: %v", rec)
+					}
+				}()
+				done <- role.Stop(c)
+			}(r, stopCtx)
+			report := func(err error, timedOut bool) {
+				if timedOut {
+					log.Error("角色停止超时，放弃同步等待（进程退出回收）", "role", r.Name(), "reason", reason)
+					return
+				}
+				if err != nil {
+					log.Error("角色停止失败", "role", r.Name(), "err", err, "reason", reason)
+				} else {
+					log.Info("角色已停止", "role", r.Name(), "reason", reason)
+				}
+			}
+			select {
+			case err := <-done:
+				cancel()
+				report(err, false)
+			case <-stopCtx.Done():
+				// 给响应 ctx 取消的 Stop 最多 200ms 收尾窗口，避免后台 goroutine 尚未完全退出引发读写竞态；
+				// 对完全不理会 ctx 的死锁 Stop 也最多多等 200ms。
+				t := time.NewTimer(200 * time.Millisecond)
+				select {
+				case err := <-done:
+					cancel()
+					t.Stop()
+					report(err, false)
+				case <-t.C:
+					cancel()
+					report(nil, true)
+				}
 			}
 		}
 	}
