@@ -97,7 +97,7 @@ class IMClient internal constructor(
         return raw
     }
 
-    private suspend fun runOnMain(op: (Callback) -> Unit): ByteArray =
+    internal suspend fun runOnMain(op: (Callback) -> Unit): ByteArray =
         withContext(mainDispatcher) { invoke(op) }
 
     fun setTokenProvider(provider: (() -> String)?) {
@@ -122,6 +122,14 @@ class IMClient internal constructor(
     fun setAppState(foreground: Boolean) = bridge.setAppState(foreground)
     fun setNetworkState(available: Boolean, networkType: Int = 0) = bridge.setNetworkState(available, networkType.toLong())
     val connectionState: Int get() = bridge.getConnectionState().toInt()
+
+    suspend fun setPushToken(token: String, provider: String) {
+        val w = ProtoWriter().apply {
+            if (token.isNotEmpty()) putString(1, token)
+            putString(2, provider)
+        }
+        runOnMain { cb -> bridge.setPushToken(w.toByteArray(), cb) }
+    }
 
     suspend fun login(uid: String) {
         runOnMain { cb -> bridge.login(uid, cb) }
