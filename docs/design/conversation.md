@@ -45,7 +45,8 @@ CREATE_CONVERSATION (cmd 501)
   规则：
   - cid 按双方 uid 排序生成：s:{小uid}:{大uid}，幂等（重复创建返回已有会话）
   - 双方都写入 user_conversations（read_msg_index = 当前 msg_count）
-  - 返回事件 110（channel.created）给双方在线设备
+  - 首次创建写入事件 110（channel.created，seq=1）并返回给双方在线设备
+  - 重复创建（双方 left_seq=0）不重复写事件；任一成员 left_seq>0 或缺失时分配新事件 110，仅恢复该成员 left_seq=0、joined_seq=新事件 seq、read_msg_index=当前 msg_count，其他成员已读与设置不变
 ```
 
 群聊用已有的 `CREATE_GROUP (cmd 510)`，同一套「先创建后发消息」规则。

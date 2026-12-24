@@ -21,6 +21,7 @@ import (
 	"github.com/xiaofeng/im/server/internal/gateway/downlink"
 	"github.com/xiaofeng/im/server/internal/gateway/route"
 	logicpkg "github.com/xiaofeng/im/server/internal/logic"
+	channelpkg "github.com/xiaofeng/im/server/internal/logic/channel"
 	"github.com/xiaofeng/im/server/internal/logic/channeltype"
 	conversationpkg "github.com/xiaofeng/im/server/internal/logic/conversation"
 	"github.com/xiaofeng/im/server/internal/logic/fanout"
@@ -230,6 +231,16 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err != nil {
 		return fail(fmt.Errorf("logic: 初始化频道类型: %w", err))
 	}
+	singleSvc, err := channelpkg.New(types)
+	if err != nil {
+		return fail(err)
+	}
+	conversationSvc, err := channelpkg.NewConversationService(channelpkg.ConversationOptions{
+		DB: db, Single: singleSvc, Publisher: publisher, Kafka: kafkaProducer, Logger: log,
+	})
+	if err != nil {
+		return fail(err)
+	}
 	msgStore, err := messagepkg.NewMySQLStore(db, seqgen.New())
 	if err != nil {
 		return fail(err)
@@ -344,18 +355,19 @@ func (r *logicRole) Start(ctx context.Context) error {
 		return fail(fmt.Errorf("logic: 注册 CLEAR_HISTORY 处理器: %w", err))
 	}
 	for cmd, h := range map[framev1.Cmd]logicpkg.Handler{
-		framev1.Cmd_CMD_CREATE_GROUP:    groupSvc.HandleCreateGroup,
-		framev1.Cmd_CMD_UPDATE_GROUP:    groupSvc.HandleUpdateGroup,
-		framev1.Cmd_CMD_DISMISS_GROUP:   groupSvc.HandleDismissGroup,
-		framev1.Cmd_CMD_TRANSFER_GROUP:  groupSvc.HandleTransferGroup,
-		framev1.Cmd_CMD_ADD_MEMBERS:     groupSvc.HandleAddMembers,
-		framev1.Cmd_CMD_REMOVE_MEMBERS:  groupSvc.HandleRemoveMembers,
-		framev1.Cmd_CMD_QUIT_GROUP:      groupSvc.HandleQuitGroup,
-		framev1.Cmd_CMD_SET_MEMBER_ROLE: groupSvc.HandleSetMemberRole,
-		framev1.Cmd_CMD_MUTE_MEMBER:     groupSvc.HandleMuteMember,
-		framev1.Cmd_CMD_MUTE_ALL:        groupSvc.HandleMuteAll,
-		framev1.Cmd_CMD_GET_GROUP:       groupSvc.HandleGetGroup,
-		framev1.Cmd_CMD_GET_MEMBERS:     groupSvc.HandleGetMembers,
+		framev1.Cmd_CMD_CREATE_CONVERSATION: conversationSvc.HandleCreateConversation,
+		framev1.Cmd_CMD_CREATE_GROUP:        groupSvc.HandleCreateGroup,
+		framev1.Cmd_CMD_UPDATE_GROUP:        groupSvc.HandleUpdateGroup,
+		framev1.Cmd_CMD_DISMISS_GROUP:       groupSvc.HandleDismissGroup,
+		framev1.Cmd_CMD_TRANSFER_GROUP:      groupSvc.HandleTransferGroup,
+		framev1.Cmd_CMD_ADD_MEMBERS:         groupSvc.HandleAddMembers,
+		framev1.Cmd_CMD_REMOVE_MEMBERS:      groupSvc.HandleRemoveMembers,
+		framev1.Cmd_CMD_QUIT_GROUP:          groupSvc.HandleQuitGroup,
+		framev1.Cmd_CMD_SET_MEMBER_ROLE:     groupSvc.HandleSetMemberRole,
+		framev1.Cmd_CMD_MUTE_MEMBER:         groupSvc.HandleMuteMember,
+		framev1.Cmd_CMD_MUTE_ALL:            groupSvc.HandleMuteAll,
+		framev1.Cmd_CMD_GET_GROUP:           groupSvc.HandleGetGroup,
+		framev1.Cmd_CMD_GET_MEMBERS:         groupSvc.HandleGetMembers,
 	} {
 		if err := srv.Register(cmd, h); err != nil {
 			return fail(fmt.Errorf("logic: 注册群管理处理器 %v: %w", cmd, err))
