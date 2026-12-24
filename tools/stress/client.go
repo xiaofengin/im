@@ -23,8 +23,19 @@ import (
 
 const stressExtraMagic = "IMSTRS01" // TextContent.extra 前 8 字节魔数，后 8 字节毫秒发送时间戳
 
+type closeHintError struct {
+	status int
+	reason string
+	err    error
+}
+
+func (e *closeHintError) Error() string {
+	return fmt.Sprintf("dial/auth close=%d err=%v", e.status, e.err)
+}
+
 type connMetrics struct {
 	Connected     *atomic.Int64 // 当前在线连接数
+	Admit4010     atomic.Int64
 	PeakConnected atomic.Int64
 	ConnectTotal  *atomic.Int64 // 累计成功鉴权连接数
 	ConnectFails  *atomic.Int64
@@ -48,6 +59,15 @@ type connMetrics struct {
 type pendingSend struct {
 	start time.Time
 	done  chan error // 同步调用方专用，异步发送为 nil
+}
+
+func releaseInflight(m *connMetrics) {
+	if m != nil && m.inflightSem != nil {
+		select {
+		case <-m.inflightSem:
+		default:
+		}
+	}
 }
 
 func (m *connMetrics) addConnected(delta int64) {
@@ -160,8 +180,13 @@ func dialAuth(ctx context.Context, wsURL, token, uid, devID string, hc *http.Cli
 		typ, raw, err := ws.Read(authCtx)
 		if err != nil {
 			status := int(websocket.CloseStatus(err))
+			reason := ""
+			var ce websocket.CloseError
+			if errors.As(err, &ce) {
+				reason = ce.Reason
+			}
 			_ = ws.CloseNow()
-			return nil, fmt.Errorf("AUTH read: %w (close=%d)", err, status)
+			return nil, &closeHintError{status: status, reason: reason, err: err}
 		}
 		if typ != websocket.MessageBinary {
 			continue
@@ -253,9 +278,7 @@ func (c *StressConn) readLoop() {
 		if f.ReqId != 0 {
 			if v, ok := c.pending.LoadAndDelete(f.ReqId); ok {
 				ps := v.(*pendingSend)
-				if c.m.inflightSem != nil {
-					<-c.m.inflightSem
-				}
+				releaseInflight(c.m)
 				if f.Code == 0 {
 					c.m.AckOK.Add(1)
 					c.m.ackHist.Observe(time.Since(ps.start))
@@ -329,9 +352,7 @@ func (c *StressConn) startSend(cid, text string, done chan error) (uint64, time.
 	c.m.Attempted.Add(1)
 	if err := c.writeFrame(context.Background(), &framev1.Frame{Cmd: uint32(framev1.Cmd_CMD_SEND_MSG), ReqId: reqID, Body: body}); err != nil {
 		c.pending.Delete(reqID)
-		if c.m.inflightSem != nil {
-			<-c.m.inflightSem
-		}
+		releaseInflight(c.m)
 		c.m.SendWriteErr.Add(1)
 		return reqID, ps.start, err
 	}
@@ -351,9 +372,7 @@ func (c *StressConn) SweepExpired(maxAge time.Duration) int {
 		ps := v.(*pendingSend)
 		if now.Sub(ps.start) > maxAge {
 			c.pending.Delete(k)
-			if c.m.inflightSem != nil {
-				<-c.m.inflightSem
-			}
+			releaseInflight(c.m)
 			c.m.SendTimeout.Add(1)
 			n++
 		}
@@ -369,9 +388,7 @@ func (c *StressConn) finish() {
 		c.pending.Range(func(k, v any) bool {
 			c.pending.Delete(k)
 			ps := v.(*pendingSend)
-			if c.m.inflightSem != nil {
-				<-c.m.inflightSem
-			}
+			releaseInflight(c.m)
 			if ps.done != nil {
 				ps.done <- errors.New("连接关闭")
 			}

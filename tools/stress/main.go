@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -27,34 +28,35 @@ import (
 )
 
 type Summary struct {
-	Label          string           `json:"label"`
-	TargetConns    int              `json:"target_conns"`
-	OnlinePeak     int64            `json:"online_peak"`
-	OnlineEnd      int64            `json:"online_end"`
-	ConnectTotal   int64            `json:"connect_total"`
-	ConnectFails   int64            `json:"connect_fails"`
-	Reconnects     int64            `json:"reconnects"`
-	ClosedBy4011   int64            `json:"closed_by_4011"`
-	ClosedBy4010   int64            `json:"closed_by_4010"`
-	ClosedBy4002   int64            `json:"closed_by_4002"`
-	OtherCloses    int64            `json:"other_closes"`
-	AckCount       int64            `json:"ack_ok_total"` // 区间增量见 ack_window 之外的最终汇总
-	MsgsReceived   int64            `json:"msgs_received_total"`
-	DurationSec    float64          `json:"duration_sec"`
-	SendRateCfg    float64          `json:"send_rate_cfg"`
-	SendRatio      float64          `json:"send_ratio"`
-	GroupRatio     float64          `json:"group_ratio"`
-	AckOKTotal     int64            `json:"ack_ok_count"`
-	AttemptedTotal int64            `json:"attempted_total"`
-	SendBizFail    int64            `json:"send_biz_fail"`
-	SendTimeout    int64            `json:"send_timeout"`
-	SendWriteErr   int64            `json:"send_write_err"`
-	BizErrorCodes  map[string]int64 `json:"biz_error_codes"`
-	AckRTT         HistSummary      `json:"ack_rtt"`
-	E2ELatency     HistSummary      `json:"e2e_latency"`
-	ThroughputIn   float64          `json:"avg_msgs_per_sec_recv"`
-	NumCPU         int              `json:"num_cpu"`
-	GOMAXPROCS     int              `json:"gomaxprocs"`
+	Label             string           `json:"label"`
+	TargetConns       int              `json:"target_conns"`
+	OnlinePeak        int64            `json:"online_peak"`
+	OnlineEnd         int64            `json:"online_end"`
+	ConnectTotal      int64            `json:"connect_total"`
+	ConnectFails      int64            `json:"connect_fails"`
+	Reconnects        int64            `json:"reconnects"`
+	ClosedBy4011      int64            `json:"closed_by_4011"`
+	AdmitRejected4010 int64            `json:"admit_rejected_4010"`
+	ClosedBy4010      int64            `json:"closed_by_4010"`
+	ClosedBy4002      int64            `json:"closed_by_4002"`
+	OtherCloses       int64            `json:"other_closes"`
+	AckCount          int64            `json:"ack_ok_total"` // 区间增量见 ack_window 之外的最终汇总
+	MsgsReceived      int64            `json:"msgs_received_total"`
+	DurationSec       float64          `json:"duration_sec"`
+	SendRateCfg       float64          `json:"send_rate_cfg"`
+	SendRatio         float64          `json:"send_ratio"`
+	GroupRatio        float64          `json:"group_ratio"`
+	AckOKTotal        int64            `json:"ack_ok_count"`
+	AttemptedTotal    int64            `json:"attempted_total"`
+	SendBizFail       int64            `json:"send_biz_fail"`
+	SendTimeout       int64            `json:"send_timeout"`
+	SendWriteErr      int64            `json:"send_write_err"`
+	BizErrorCodes     map[string]int64 `json:"biz_error_codes"`
+	AckRTT            HistSummary      `json:"ack_rtt"`
+	E2ELatency        HistSummary      `json:"e2e_latency"`
+	ThroughputIn      float64          `json:"avg_msgs_per_sec_recv"`
+	NumCPU            int              `json:"num_cpu"`
+	GOMAXPROCS        int              `json:"gomaxprocs"`
 }
 
 func main() {
@@ -345,7 +347,7 @@ func main() {
 				}
 				c, cid := pickSenderTarget(slots, *conns, poolSize, groupCIDs, singleCIDs, groupMemberIndicesList(*groupCount, *groupSize, poolSize), *groupRatio, rng)
 				if c == nil {
-					<-m.inflightSem
+					releaseInflight(m)
 					continue
 				}
 				c.SendAsync(cid, "stress-msg "+padding)
@@ -421,7 +423,7 @@ func main() {
 	summary := Summary{
 		Label: *label, TargetConns: *conns, OnlinePeak: peakOnline, OnlineEnd: onlineEnd,
 		ConnectTotal: m.ConnectTotal.Load(), ConnectFails: m.ConnectFails.Load(), Reconnects: m.Reconnects.Load(),
-		ClosedBy4011: m.ClosedBy4011.Load(), ClosedBy4010: m.ClosedBy4010.Load(), ClosedBy4002: m.ClosedBy4002.Load(),
+		ClosedBy4011: m.ClosedBy4011.Load(), ClosedBy4010: m.ClosedBy4010.Load(), ClosedBy4002: m.ClosedBy4002.Load(), AdmitRejected4010: m.Admit4010.Load(),
 		OtherCloses: m.OtherCloses.Load(), AckCount: int64(DeltaSummary(m.ackHist, nil).Count),
 		MsgsReceived: m.MsgsReceived.Load() - startRecv, DurationSec: elapsed,
 		SendRateCfg: *rate, SendRatio: *sendRatio, GroupRatio: *groupRatio,
@@ -531,6 +533,7 @@ func reconnectLoop(ctx context.Context, slots []atomic.Pointer[StressConn], slot
 						case <-tm.C:
 						}
 					}
+					failCount := 0
 					for ctx.Err() == nil {
 						nc, err := dialAuth(ctx, slotURLs[idx], tokens[idx], userID(uidPrefix, idx), fmt.Sprintf("sdev-%s-%06d", uidPrefix, idx), slotClients[idx], m, slotLocalIP[idx], slotLocalPort[idx])
 						if err == nil {
@@ -538,8 +541,26 @@ func reconnectLoop(ctx context.Context, slots []atomic.Pointer[StressConn], slot
 							slots[idx].Store(nc)
 							return
 						}
-						// 连续失败按指数退避（0.5s -> 5s），受 ctx 取消控制
-						tm := time.NewTimer(time.Duration(500*(1+rng.Intn(2))) * time.Millisecond)
+						failCount++
+						// 准入拒绝（4010 retry_after）或服务端迁移（4011 spread）严格按服务端提示退避
+						var waitDur time.Duration
+						var che *closeHintError
+						if errors.As(err, &che) {
+							if che.status == 4010 {
+								m.Admit4010.Add(1)
+							}
+							if d, ok := CloseCodeHintDelay(che.status, che.reason, rng.Float64); ok {
+								waitDur = d
+							}
+						}
+						if waitDur <= 0 {
+							baseSec := float64(failCount)
+							if baseSec > 5 {
+								baseSec = 5
+							}
+							waitDur = time.Duration((baseSec+rng.Float64())*1000) * time.Millisecond
+						}
+						tm := time.NewTimer(waitDur)
 						select {
 						case <-ctx.Done():
 							tm.Stop()
