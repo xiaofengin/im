@@ -73,11 +73,17 @@ func (s *Service) GetMessages(ctx context.Context, uid string, req *syncv1.GetMe
 	if uc == nil {
 		uc = &sqlcgen.UserConversation{Uid: uid, Cid: req.Cid, JoinedSeq: 1}
 	}
-	resp := &syncv1.GetMessagesResp{StartSeq: visibleStart(ch.MinSeq, uc.JoinedSeq, uc.ClearSeq)}
+	startSeq := visibleStart(ch.MinSeq, uc.JoinedSeq, uc.ClearSeq)
+	resp := &syncv1.GetMessagesResp{StartSeq: startSeq}
 	if uc.LeftSeq > 0 && !isAdmin {
 		return resp, nil
 	}
-	rows, err := s.store.ListVisibleMessages(ctx, uid, req.Cid, direction, req.AnchorSeq, uc.ClearSeq, limit+1)
+	// 查询下界对齐 start_seq：seq > startSeq-1 即 seq >= startSeq，保证 min_seq 先于物理清理推进时也绝不返回越界旧消息。
+	floor := startSeq - 1
+	if startSeq == 0 {
+		floor = 0
+	}
+	rows, err := s.store.ListVisibleMessages(ctx, uid, req.Cid, direction, req.AnchorSeq, floor, limit+1)
 	if err != nil {
 		return nil, wrapInternal(err)
 	}
