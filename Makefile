@@ -192,8 +192,8 @@ sdk-android-maven-local: sdk-android ## 将 imcore 与原生 imcore-go 发布到
 	cd $(ROOT)/sdk/android && ./gradlew :imcore:publishToMavenLocal :imcore-go:publishToMavenLocal
 
 .PHONY: sdk-flutter
-sdk-flutter: ## 生成 Flutter 插件（P11）
-	@echo "待 P11 实现：pigeon 代码生成与插件打包"
+sdk-flutter: ## 生成 Flutter protobuf 与 pigeon 代码（P11-10）
+	bash $(ROOT)/sdk/flutter/scripts/generate.sh
 
 # ---------- 部署与压测 ----------
 

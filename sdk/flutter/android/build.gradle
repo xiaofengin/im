@@ -1,0 +1,89 @@
+group = 'com.xiaofeng.im_flutter_sdk'
+version = '0.1.0'
+
+allprojects {
+    repositories {
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/central' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+android {
+    namespace 'com.xiaofeng.im_flutter_sdk'
+    compileSdk 35
+
+    defaultConfig {
+        minSdk 24
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDir(new File(buildDir, 'imcore-unpacked/jni'))
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+}
+
+// 向上查找 monorepo 中构建好的 gomobile IMCore.aar（执行 make sdk-android 产出）
+def searchDir = projectDir
+File repoAar = null
+while (searchDir != null) {
+    def candidate = new File(searchDir, 'sdk/android/imcore-go/IMCore.aar')
+    if (candidate.exists()) {
+        repoAar = candidate
+        break
+    }
+    searchDir = searchDir.parentFile
+}
+if (repoAar == null) {
+    throw new GradleException('找不到 IMCore.aar，请先执行 make sdk-android')
+}
+
+// 解包 AAR 内的 classes.jar 和 jni/，以普通 jar 与 jniLibs 方式直接打包进宿主应用，避免嵌套 AAR 丢 so。
+def unpackTask = tasks.register('unpackImCoreAar') {
+    inputs.file(repoAar)
+    def outDir = new File(buildDir, 'imcore-unpacked')
+    outputs.dir(outDir)
+    doLast {
+        outDir.deleteDir()
+        outDir.mkdirs()
+        def zip = new java.util.zip.ZipFile(repoAar)
+        try {
+            zip.entries().each { entry ->
+                def name = entry.name
+                if (name == 'classes.jar' || name.startsWith('jni/')) {
+                    def dest = new File(outDir, name)
+                    dest.parentFile.mkdirs()
+                    dest.bytes = zip.getInputStream(entry).bytes
+                }
+            }
+        } finally {
+            zip.close()
+        }
+    }
+}
+tasks.matching { it.name == 'preBuild' || it.name.startsWith('merge') }.configureEach {
+    dependsOn(unpackTask)
+}
+def unpackedClassesJar = files(new File(buildDir, 'imcore-unpacked/classes.jar')).builtBy(unpackTask)
+
+dependencies {
+    api unpackedClassesJar
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.7.3'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+}

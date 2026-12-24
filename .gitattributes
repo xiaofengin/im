@@ -1,1 +1,5 @@
 *.bat whitespace=cr-at-eol
+
+*.g.kt -whitespace
+*.g.dart -whitespace
+ImApi.g.swift -whitespace
