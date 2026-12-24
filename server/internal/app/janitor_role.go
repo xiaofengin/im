@@ -6,17 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 
+	"github.com/xiaofeng/im/server/internal/config"
 	"github.com/xiaofeng/im/server/internal/retention"
+	"github.com/xiaofeng/im/server/internal/storage"
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 	"github.com/xiaofeng/im/server/pkg/metrics"
 )
 
 // janitorRole 定时数据保留清理角色（P10-2）：按 retention.run_at（HH:MM）每日触发一次，
 // 持有 etcd 分布式锁，小批量删除、批间限速、断点续跑并输出 Prometheus 指标。
+// 同时负责把对象存储附件生命周期规则与保留期对齐（P10-5）。
 type janitorRole struct {
 	deps    Deps
 	cancel  context.CancelFunc
@@ -26,8 +30,9 @@ type janitorRole struct {
 	janitor *retention.Janitor
 	done    chan struct{}
 
-	started bool
-	stopped bool
+	lifecycleMu sync.Mutex
+	started     bool
+	stopped     bool
 }
 
 // NewJanitorRole 构造定时任务角色（数据保留清理，P10-2 实现）。
@@ -97,12 +102,52 @@ func (r *janitorRole) Start(ctx context.Context) error {
 	r.janitor = janitor
 	r.started = true
 
+	r.applyBucketLifecycle(log)
+	if r.deps.ConfigStore != nil {
+		r.deps.ConfigStore.OnChange(func(oldC, newC *config.Config) {
+			if oldC == nil || newC == nil || oldC.Retention.EffectiveAttachmentDays() != newC.Retention.EffectiveAttachmentDays() {
+				go r.applyBucketLifecycle(log)
+			}
+		})
+	}
+
 	go func() {
 		defer close(r.done)
 		r.scheduleLoop(lifeCtx, provider)
 	}()
 	log.Info("janitor 角色已启动", "run_at", conf.Retention.RunAt)
 	return nil
+}
+
+// applyBucketLifecycle 把对象存储 uploads/ 与 thumbs/ 生命周期规则设置为当前保留附件天数（先确保 bucket 存在）。
+func (r *janitorRole) applyBucketLifecycle(log *slog.Logger) {
+	r.lifecycleMu.Lock()
+	defer r.lifecycleMu.Unlock()
+	if r.stopped {
+		return
+	}
+	conf := r.deps.Cfg
+	if r.deps.ConfigStore != nil {
+		conf = r.deps.ConfigStore.Get()
+	}
+	if conf == nil || conf.Upload.Endpoint == "" {
+		return
+	}
+	s3, err := storage.NewS3(conf.Upload, nil)
+	if err != nil {
+		log.Warn("初始化 S3 客户端失败，跳过附件生命周期同步", "err", err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := s3.EnsureBucket(ctx); err != nil {
+		log.Warn("确认对象存储 bucket 失败，跳过生命周期设置", "err", err)
+		return
+	}
+	days := conf.Retention.EffectiveAttachmentDays()
+	if err := s3.PutBucketLifecycle(ctx, days); err != nil {
+		log.Warn("设置附件生命周期规则失败", "days", days, "err", err)
+	}
 }
 
 func (r *janitorRole) scheduleLoop(ctx context.Context, provider configProvider) {
@@ -136,6 +181,7 @@ func (r *janitorRole) scheduleLoop(ctx context.Context, provider configProvider)
 		if stats.Skipped {
 			slog.Info("janitor 本轮由其他实例持锁执行，跳过")
 		}
+		r.applyBucketLifecycle(slog.Default().With("role", "janitor"))
 	}
 }
 
@@ -155,12 +201,14 @@ func (r *janitorRole) Stop(ctx context.Context) error {
 	if r.stopped {
 		return nil
 	}
-	r.stopped = true
-	if !r.started {
-		return nil
-	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	r.lifecycleMu.Lock()
+	r.stopped = true
+	r.lifecycleMu.Unlock()
+	if !r.started {
+		return nil
 	}
 	if r.cancel != nil {
 		r.cancel()

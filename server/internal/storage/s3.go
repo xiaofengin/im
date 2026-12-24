@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/md5"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
@@ -256,14 +258,34 @@ func (s *S3) GetObject(ctx context.Context, key string, maxBytes int64) ([]byte,
 }
 
 // PutBucketLifecycle 设置 uploads/ 前缀对象的自动过期天数（P10-5 数据保留对齐）。
+// PutBucketLifecycle 为原始附件（uploads/）与缩略图（thumbs/）设置自动过期生命周期规则（P10-5）。
 func (s *S3) PutBucketLifecycle(ctx context.Context, days int) error {
 	if days <= 0 {
 		return errors.New("storage: 生命周期天数必须大于 0")
 	}
-	xmlBody := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><LifecycleConfiguration><Rule><ID>im-retention-expire</ID><Status>Enabled</Status><Filter><Prefix>uploads/</Prefix></Filter><Expiration><Days>%d</Days></Expiration></Rule></LifecycleConfiguration>`, days)
+	xmlBody := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><LifecycleConfiguration>`+
+		`<Rule><ID>im-retention-uploads</ID><Status>Enabled</Status><Filter><Prefix>uploads/</Prefix></Filter><Expiration><Days>%d</Days></Expiration></Rule>`+
+		`<Rule><ID>im-retention-thumbs</ID><Status>Enabled</Status><Filter><Prefix>thumbs/</Prefix></Filter><Expiration><Days>%d</Days></Expiration></Rule>`+
+		`</LifecycleConfiguration>`, days, days)
 	q := url.Values{}
 	q["lifecycle"] = []string{""}
 	_, _, err := s.doHeader(ctx, http.MethodPut, "", q, []byte(xmlBody), "application/xml")
+	return err
+}
+
+// GetBucketLifecycle 读取 bucket 当前生命周期配置 XML（未配置时 S3 返回 404 错误）。
+func (s *S3) GetBucketLifecycle(ctx context.Context) ([]byte, error) {
+	q := url.Values{}
+	q["lifecycle"] = []string{""}
+	body, _, err := s.doHeader(ctx, http.MethodGet, "", q, nil, "")
+	return body, err
+}
+
+// DeleteBucketLifecycle 清除 bucket 生命周期规则（供测试恢复与运维回退使用）。
+func (s *S3) DeleteBucketLifecycle(ctx context.Context) error {
+	q := url.Values{}
+	q["lifecycle"] = []string{""}
+	_, _, err := s.doHeader(ctx, http.MethodDelete, "", q, nil, "")
 	return err
 }
 
@@ -286,6 +308,10 @@ func (s *S3) doHeaderLimit(ctx context.Context, method, key string, query url.Va
 	req.Header.Set("x-amz-content-sha256", payloadHash)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
+	}
+	if contentType == "application/xml" {
+		sum := md5.Sum(body)
+		req.Header.Set("Content-MD5", base64.StdEncoding.EncodeToString(sum[:]))
 	}
 
 	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
