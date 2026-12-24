@@ -28,7 +28,7 @@
 | 编号 | 任务 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|
 | P1-1 | proto 全部定义 | 完成 | | 14 个 proto 文件，`buf lint` 通过；契约测试锁定命令号/事件码/错误码/关闭码与废弃区间 |
-| P1-2 | 代码生成（Go/Swift/Kotlin/Dart） | 进行中 | | Go 已接入（`buf generate` → `server/gen/proto`）；Swift/Kotlin/Dart 待 P11 |
+| P1-2 | 代码生成：Go（服务端、SDK）、Swift、Kotlin、Dart | 部分完成（Go 与 Dart 代码生成落地并通过 CI/生成脚本验证；Swift/Kotlin 按 P11 架构收敛改为 Go Core gomobile 统一编解码 + 原生零依赖 wire 解析，未采用 `.pb.swift`/`.pb.kt` 类生成） | | 本条原为 P1 阶段登记的「Swift/Kotlin/Dart 待 P11」进行中状态，项目收尾统一核对 PLAN 与 PROGRESS 覆盖时发现状态滞后，据实更新并说明架构演进，不改为全量完成以掩饰生成方式差异：① Go：`make proto` 经 `buf lint && buf generate` 生成到 `server/gen/proto`，`make proto-check` 与 CI `make ci` 门禁锁定生成代码与仓库一致。② Dart/Flutter：`make sdk-flutter`（`sdk/flutter/scripts/generate.sh` + `buf.gen.yaml`）生成 `sdk/flutter/lib/src/proto/` 下全套 `.pb.dart` 文件并已提交仓库，`dart analyze` 与 `flutter test` 通过（详见 P10-4、P11-10）。③ Swift/Kotlin：P11 实施时架构明确为**协议核心收敛到 gomobile Go Core**（`sdk/core` 统一负责帧/协议编解码），原生 UI 封装层只解析少量模型结构，故在 P11-2 采用零外部依赖纯 Swift `Protobuf.swift`（含 packed repeated、未知字段跳过），在 P11-6 采用纯 Kotlin `Proto.kt`，两者均通过 **Go `proto.Marshal` 黄金向量逐字段解码与编码字节级一致**的单元测试，避免引入额外 Swift/Kotlin protobuf 运行时依赖与包体积膨胀（同时 P11-1 的 12MiB 体积门禁）。因此 Swift/Kotlin 走的是「Go Core + 轻量 wire 解析」架构替代而非 `protoc` 插件类生成。 |
 | P1-3 | pkg/errs | 完成 | | 哨兵错误 + `errors.Is` 按码匹配；gRPC status details 透传业务码；REST 的 HTTP 状态映射（已同步 protocol.md §11）；`Message()` 只含安全文案，内部原因只进日志。覆盖率 96.9% |
 | P1-4 | pkg/snowflake | 完成 | | 41/10/12 位；回拨 ≤5ms 等待追上、超过拒绝发号；序号用尽借下一毫秒。`pkg/snowflake/etcdnode` 用 etcd 租约分配 0–1023 节点号，租约丢失关闭 `Lost()` 要求调用方停止发号。覆盖率 92.7% / 95.2% |
 | P1-5 | pkg/logx、metrics、tracing、config（koanf 热加载） | 完成 | | `pkg/config` 泛型 Store（koanf+fsnotify，校验失败保留旧值）；logx 加 trace_id/文件轮转/采样；`pkg/metrics` Prometheus；`pkg/tracing` OTLP+noop；main 已接线热更新、/metrics、tracing |
