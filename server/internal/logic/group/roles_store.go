@@ -8,6 +8,8 @@ import (
 
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	eventv1 "github.com/xiaofeng/im/server/gen/proto/im/event/v1"
+	"github.com/xiaofeng/im/server/internal/auth"
+	"github.com/xiaofeng/im/server/internal/perm"
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
@@ -23,8 +25,8 @@ func (s *MySQLStore) SetMemberRole(ctx context.Context, in MemberRoleInput) (*Ev
 	if err != nil {
 		return nil, err
 	}
-	if ch.OwnerUid != in.OperatorUID {
-		return nil, errs.ErrNoAdminRole
+	if err := checkGroupAction(in.PrincipalRole, ch, nil, in.OperatorUID, perm.ActionRoleSet); err != nil {
+		return nil, err
 	}
 	if ch.OwnerUid == in.TargetUID {
 		return nil, errs.New(commonv1.Code_CODE_CANNOT_SELF, "不能修改群主角色")
@@ -67,16 +69,19 @@ func (s *MySQLStore) MuteMember(ctx context.Context, in MuteMemberInput) (*Event
 		return nil, err
 	}
 	operator, err := q.GetChannelMember(ctx, sqlcgen.GetChannelMemberParams{Cid: in.CID, Uid: in.OperatorUID})
+	operatorPtr := &operator
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errs.ErrNotMember
-	}
-	if err != nil {
+		if in.PrincipalRole != auth.RoleAdmin {
+			return nil, errs.ErrNotMember
+		}
+		operatorPtr = nil
+	} else if err != nil {
 		return nil, fmt.Errorf("group: 禁言时查询操作人: %w", err)
 	}
-	if !hasAdminRole(ch, &operator, in.OperatorUID) {
-		return nil, errs.ErrNoAdminRole
+	if err := checkGroupAction(in.PrincipalRole, ch, operatorPtr, in.OperatorUID, perm.ActionMuteMember); err != nil {
+		return nil, err
 	}
-	if ch.OwnerUid == in.TargetUID {
+	if in.PrincipalRole != auth.RoleAdmin && ch.OwnerUid == in.TargetUID {
 		return nil, errs.New(commonv1.Code_CODE_NO_ADMIN_ROLE, "不能禁言群主")
 	}
 	if in.OperatorUID == in.TargetUID {
@@ -89,7 +94,7 @@ func (s *MySQLStore) MuteMember(ctx context.Context, in MuteMemberInput) (*Event
 	if err != nil {
 		return nil, fmt.Errorf("group: 查询禁言目标: %w", err)
 	}
-	if target.Role >= 2 && ch.OwnerUid != in.OperatorUID {
+	if in.PrincipalRole != auth.RoleAdmin && target.Role >= 2 && ch.OwnerUid != in.OperatorUID {
 		return nil, errs.ErrNoAdminRole
 	}
 	if target.MutedUntil == in.MutedUntil {
@@ -125,14 +130,17 @@ func (s *MySQLStore) MuteAll(ctx context.Context, in MuteAllInput) (*EventResult
 		return nil, err
 	}
 	operator, err := q.GetChannelMember(ctx, sqlcgen.GetChannelMemberParams{Cid: in.CID, Uid: in.OperatorUID})
+	operatorPtr := &operator
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errs.ErrNotMember
-	}
-	if err != nil {
+		if in.PrincipalRole != auth.RoleAdmin {
+			return nil, errs.ErrNotMember
+		}
+		operatorPtr = nil
+	} else if err != nil {
 		return nil, fmt.Errorf("group: 全员禁言时查询操作人: %w", err)
 	}
-	if !hasAdminRole(ch, &operator, in.OperatorUID) {
-		return nil, errs.ErrNoAdminRole
+	if err := checkGroupAction(in.PrincipalRole, ch, operatorPtr, in.OperatorUID, perm.ActionMuteAll); err != nil {
+		return nil, err
 	}
 	current := ch.MuteAll != 0
 	if current == in.Muted {

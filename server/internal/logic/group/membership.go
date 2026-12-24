@@ -11,6 +11,7 @@ import (
 	eventv1 "github.com/xiaofeng/im/server/gen/proto/im/event/v1"
 	"github.com/xiaofeng/im/server/internal/logic"
 	"github.com/xiaofeng/im/server/internal/logic/channel"
+	"github.com/xiaofeng/im/server/internal/perm"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
 
@@ -39,7 +40,7 @@ func (s *Service) AddMembers(ctx context.Context, operatorUID string, req *chann
 		return nil, err
 	}
 	result, err := s.store.AddMembers(ctx, AddMembersInput{
-		CID: req.Cid, OperatorUID: operatorUID, UIDs: req.Uids, Now: s.clock().UnixMilli(),
+		CID: req.Cid, OperatorUID: operatorUID, PrincipalRole: perm.RoleFromContext(ctx), UIDs: req.Uids, Now: s.clock().UnixMilli(),
 	})
 	if err != nil {
 		return nil, wrapInternal(err)
@@ -75,7 +76,7 @@ func (s *Service) RemoveMembers(ctx context.Context, operatorUID string, req *ch
 		return err
 	}
 	result, err := s.store.RemoveMember(ctx, RemoveMemberInput{
-		CID: req.Cid, OperatorUID: operatorUID, TargetUIDs: req.Uids, Reason: 1, Now: s.clock().UnixMilli(),
+		CID: req.Cid, OperatorUID: operatorUID, PrincipalRole: perm.RoleFromContext(ctx), TargetUIDs: req.Uids, Reason: 1, Now: s.clock().UnixMilli(),
 	})
 	if err != nil {
 		return wrapInternal(err)
@@ -112,7 +113,7 @@ func (s *Service) QuitGroup(ctx context.Context, uid string, req *channelv1.Quit
 		return err
 	}
 	result, err := s.store.RemoveMember(ctx, RemoveMemberInput{
-		CID: req.Cid, OperatorUID: uid, TargetUIDs: []string{uid}, Reason: 2, Now: s.clock().UnixMilli(),
+		CID: req.Cid, OperatorUID: uid, PrincipalRole: perm.RoleFromContext(ctx), TargetUIDs: []string{uid}, Reason: 2, Now: s.clock().UnixMilli(),
 	})
 	if err != nil {
 		return wrapInternal(err)

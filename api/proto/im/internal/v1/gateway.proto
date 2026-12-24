@@ -18,6 +18,7 @@ message UplinkFrame {
   uint64 req_id = 5;
   bytes body = 6;
   string trace_id = 7;
+  string role = 8;            // 网关从已验证 JWT 提取的 user/admin，非客户端直接输入
 }
 
 // Logic 返回给网关的下行帧：网关按 conn_id 找到连接写回客户端。

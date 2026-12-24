@@ -10,8 +10,10 @@ import (
 
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	messagev1 "github.com/xiaofeng/im/server/gen/proto/im/message/v1"
+	"github.com/xiaofeng/im/server/internal/auth"
 	"github.com/xiaofeng/im/server/internal/logic"
 	"github.com/xiaofeng/im/server/internal/logic/seqgen"
+	"github.com/xiaofeng/im/server/internal/perm"
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
@@ -53,12 +55,23 @@ func (s *Service) Delete(ctx context.Context, operatorUID string, req *messagev1
 	if ch == nil {
 		return nil, errs.ErrConvNotFound
 	}
-	if err := s.checkChannel(ctx, operatorUID, ch); err != nil {
+	isAdmin := perm.RoleFromContext(ctx) == auth.RoleAdmin
+	if isAdmin {
+		if ch.Status != 1 {
+			if ch.Type == 2 {
+				return nil, errs.ErrGroupDismissed
+			}
+			return nil, errs.ErrConvNotFound
+		}
+	} else if err := s.checkChannel(ctx, operatorUID, ch); err != nil {
 		return nil, err
 	}
 	authorized, err := s.canManageGroup(ctx, ch, operatorUID)
 	if err != nil {
 		return nil, wrapInternal(err)
+	}
+	if perm.RoleFromContext(ctx) == auth.RoleAdmin {
+		authorized = true
 	}
 	if !authorized {
 		return nil, errs.ErrMsgForbidden

@@ -12,6 +12,7 @@ import (
 	eventv1 "github.com/xiaofeng/im/server/gen/proto/im/event/v1"
 	"github.com/xiaofeng/im/server/internal/logic"
 	"github.com/xiaofeng/im/server/internal/logic/channel"
+	"github.com/xiaofeng/im/server/internal/perm"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
 
@@ -46,7 +47,7 @@ func (s *Service) SetMemberRole(ctx context.Context, operatorUID string, req *ch
 		return errs.New(commonv1.Code_CODE_CANNOT_SELF, "不能修改自己的角色")
 	}
 	result, err := s.store.SetMemberRole(ctx, MemberRoleInput{
-		CID: req.Cid, OperatorUID: operatorUID, TargetUID: req.Uid, Role: int8(req.Role), Now: s.clock().UnixMilli(),
+		CID: req.Cid, OperatorUID: operatorUID, PrincipalRole: perm.RoleFromContext(ctx), TargetUID: req.Uid, Role: int8(req.Role), Now: s.clock().UnixMilli(),
 	})
 	if err != nil {
 		return wrapInternal(err)
@@ -96,7 +97,7 @@ func (s *Service) MuteMember(ctx context.Context, operatorUID string, req *chann
 		until = now + req.DurationSec*1000
 	}
 	result, err := s.store.MuteMember(ctx, MuteMemberInput{
-		CID: req.Cid, OperatorUID: operatorUID, TargetUID: req.Uid, MutedUntil: until, Now: now,
+		CID: req.Cid, OperatorUID: operatorUID, PrincipalRole: perm.RoleFromContext(ctx), TargetUID: req.Uid, MutedUntil: until, Now: now,
 	})
 	if err != nil {
 		return wrapInternal(err)
@@ -135,7 +136,7 @@ func (s *Service) MuteAll(ctx context.Context, operatorUID string, req *channelv
 		return err
 	}
 	result, err := s.store.MuteAll(ctx, MuteAllInput{
-		CID: req.Cid, OperatorUID: operatorUID, Muted: req.MuteAll, Now: s.clock().UnixMilli(),
+		CID: req.Cid, OperatorUID: operatorUID, PrincipalRole: perm.RoleFromContext(ctx), Muted: req.MuteAll, Now: s.clock().UnixMilli(),
 	})
 	if err != nil {
 		return wrapInternal(err)

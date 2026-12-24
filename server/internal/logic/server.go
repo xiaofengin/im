@@ -75,6 +75,7 @@ type Request struct {
 	ReqID    uint64
 	Body     []byte
 	TraceID  string
+	Role     string
 }
 
 // Decode 把请求 body 反序列化为 protobuf 消息；空 body 视为零值消息。

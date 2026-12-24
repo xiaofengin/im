@@ -12,6 +12,8 @@ import (
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	framev1 "github.com/xiaofeng/im/server/gen/proto/im/frame/v1"
 	internalv1 "github.com/xiaofeng/im/server/gen/proto/im/rpc/v1"
+	"github.com/xiaofeng/im/server/internal/auth"
+	"github.com/xiaofeng/im/server/internal/perm"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
 
@@ -83,6 +85,7 @@ func (s *Server) accept(ctx context.Context, out chan<- *internalv1.DownlinkFram
 		ReqID:    uf.GetReqId(),
 		Body:     uf.GetBody(),
 		TraceID:  uf.GetTraceId(),
+		Role:     uf.GetRole(),
 	}
 	key := req.UID
 	if key == "" {
@@ -112,6 +115,7 @@ func (s *Server) process(streamCtx context.Context, req *Request, out chan<- *in
 
 	hctx, cancel := context.WithTimeout(streamCtx, s.requestTimeout())
 	defer cancel()
+	hctx = perm.WithRole(hctx, auth.Role(req.Role))
 
 	resp, err := s.invoke(hctx, req, h)
 	frame := s.buildResponse(streamCtx, req, resp, err)

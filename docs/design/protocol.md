@@ -402,7 +402,7 @@ token 由业务服务器通过 REST `POST /users/{uid}/token` 签发，客户端
 
 `RECALL_MSG` 允许消息作者在 `gateway.client.recall_window_sec`（默认 120 秒，0 表示禁止本人撤回）内撤回；群主和群管理员（role 2/3）不受作者与时限限制。事务内锁消息并重复校验后将 `status` 置为 2、`content` 置空，再分配新频道 seq 写入 `message.recalled`。ACK 的 `seq` 是撤回事件的新 seq，载荷中的 `seq` 才是目标消息；撤回不改变未读统计，重复撤回返回 20007。
 
-`DELETE_MSG(scope=ALL)` 在当前 WS 权限模型中仅群主和群管理员可调用。目标 seq 去重并按升序写入响应和单个 `message.deleted` 事件；正常与已撤回消息均可删除，全部目标在一个事务内锁行复核并更新为 `status=3/content=NULL`，任一失败整批回滚。未读统计不变，在线成员实时接收，离线成员通过 301 恢复。全局 admin 的系统级权限由 P7-3 统一接入。
+`DELETE_MSG(scope=ALL)` 在当前 WS 权限模型中仅群主和群管理员可调用。目标 seq 去重并按升序写入响应和单个 `message.deleted` 事件；正常与已撤回消息均可删除，全部目标在一个事务内锁行复核并更新为 `status=3/content=NULL`，任一失败整批回滚。未读统计不变，在线成员实时接收，离线成员通过 301 恢复。全局 admin（JWT `role=admin`）不受成员身份与群角色限制，权限声明由网关在 AUTH 验签后通过 `UplinkFrame.role` 传给 Logic，客户端不能直接伪造。
 
 `DELETE_MSG(scope=SELF，含默认 UNSPECIFIED)` 只写入操作人的 `user_hidden_messages`，不改变全局消息状态或内容，也不占用频道 seq。事务按排序后的 seq 验证消息存在并用 `INSERT IGNORE` 写入新隐藏项，再分配一个本人 `user_seq` 写入 `message.hidden{cid, repeated seq}`；重复项不产生事件，部分重复批次只包含新增项，失败整批回滚。事件通过 `im.user.events` 和本人全部在线设备下发，其他成员不可见。301 仍返回完整连续频道事件流，隐藏状态由客户端结合 205 应用；304 历史查询过滤隐藏消息。
 

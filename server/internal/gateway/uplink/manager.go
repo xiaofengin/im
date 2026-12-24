@@ -217,6 +217,7 @@ func (m *Manager) Forward(c conn.Conn, f *framev1.Frame) error {
 		ReqId:    f.ReqId,
 		Body:     f.Body,
 		TraceId:  f.TraceId,
+		Role:     meta.Extra["role"],
 	}
 
 	m.mu.Lock()

@@ -18,6 +18,7 @@ import (
 	"github.com/xiaofeng/im/server/internal/logic/channel"
 	"github.com/xiaofeng/im/server/internal/logic/channeltype"
 	"github.com/xiaofeng/im/server/internal/logic/seqgen"
+	"github.com/xiaofeng/im/server/internal/perm"
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
@@ -216,7 +217,7 @@ func (s *Service) UpdateGroup(ctx context.Context, operatorUID string, req *chan
 		return errs.Newf(commonv1.Code_CODE_INVALID_PARAM, "extra 不能超过 %d 字节", maxExtraLen)
 	}
 	result, err := s.store.UpdateGroup(ctx, UpdateInput{
-		CID: req.Cid, OperatorUID: operatorUID, Name: optionalString(req.Name),
+		CID: req.Cid, OperatorUID: operatorUID, PrincipalRole: perm.RoleFromContext(ctx), Name: optionalString(req.Name),
 		Avatar: optionalString(req.Avatar), Notice: optionalString(req.Notice),
 		InviteMode: int8(req.InviteMode), Extra: req.Extra, ExtraSet: req.Extra != nil, Now: s.clock().UnixMilli(),
 	})
@@ -256,7 +257,7 @@ func (s *Service) DismissGroup(ctx context.Context, operatorUID string, req *cha
 	if err := validateCID(req.Cid); err != nil {
 		return err
 	}
-	result, err := s.store.DismissGroup(ctx, AdminInput{CID: req.Cid, OperatorUID: operatorUID, Now: s.clock().UnixMilli()})
+	result, err := s.store.DismissGroup(ctx, AdminInput{CID: req.Cid, OperatorUID: operatorUID, PrincipalRole: perm.RoleFromContext(ctx), Now: s.clock().UnixMilli()})
 	if err != nil {
 		return wrapInternal(err)
 	}
@@ -295,7 +296,7 @@ func (s *Service) TransferGroup(ctx context.Context, operatorUID string, req *ch
 		return err
 	}
 	result, err := s.store.TransferGroup(ctx, TransferInput{
-		CID: req.Cid, OperatorUID: operatorUID, NewOwnerUID: req.NewOwnerUid, Now: s.clock().UnixMilli(),
+		CID: req.Cid, OperatorUID: operatorUID, PrincipalRole: perm.RoleFromContext(ctx), NewOwnerUID: req.NewOwnerUid, Now: s.clock().UnixMilli(),
 	})
 	if err != nil {
 		return wrapInternal(err)

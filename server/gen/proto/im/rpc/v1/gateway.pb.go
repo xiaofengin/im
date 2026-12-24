@@ -33,6 +33,7 @@ type UplinkFrame struct {
 	ReqId         uint64                 `protobuf:"varint,5,opt,name=req_id,json=reqId,proto3" json:"req_id,omitempty"`
 	Body          []byte                 `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
 	TraceId       string                 `protobuf:"bytes,7,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
+	Role          string                 `protobuf:"bytes,8,opt,name=role,proto3" json:"role,omitempty"` // 网关从已验证 JWT 提取的 user/admin，非客户端直接输入
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -112,6 +113,13 @@ func (x *UplinkFrame) GetBody() []byte {
 func (x *UplinkFrame) GetTraceId() string {
 	if x != nil {
 		return x.TraceId
+	}
+	return ""
+}
+
+func (x *UplinkFrame) GetRole() string {
+	if x != nil {
+		return x.Role
 	}
 	return ""
 }
@@ -602,7 +610,7 @@ var File_im_internal_v1_gateway_proto protoreflect.FileDescriptor
 
 const file_im_internal_v1_gateway_proto_rawDesc = "" +
 	"\n" +
-	"\x1cim/internal/v1/gateway.proto\x12\x0eim.internal.v1\x1a\x17im/event/v1/event.proto\"\xad\x01\n" +
+	"\x1cim/internal/v1/gateway.proto\x12\x0eim.internal.v1\x1a\x17im/event/v1/event.proto\"\xc1\x01\n" +
 	"\vUplinkFrame\x12\x10\n" +
 	"\x03uid\x18\x01 \x01(\tR\x03uid\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x12\x17\n" +
@@ -610,7 +618,8 @@ const file_im_internal_v1_gateway_proto_rawDesc = "" +
 	"\x03cmd\x18\x04 \x01(\rR\x03cmd\x12\x15\n" +
 	"\x06req_id\x18\x05 \x01(\x04R\x05reqId\x12\x12\n" +
 	"\x04body\x18\x06 \x01(\fR\x04body\x12\x19\n" +
-	"\btrace_id\x18\a \x01(\tR\atraceId\"\x8b\x01\n" +
+	"\btrace_id\x18\a \x01(\tR\atraceId\x12\x12\n" +
+	"\x04role\x18\b \x01(\tR\x04role\"\x8b\x01\n" +
 	"\rDownlinkFrame\x12\x17\n" +
 	"\aconn_id\x18\x01 \x01(\tR\x06connId\x12\x10\n" +
 	"\x03cmd\x18\x02 \x01(\rR\x03cmd\x12\x15\n" +

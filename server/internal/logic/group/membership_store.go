@@ -11,6 +11,8 @@ import (
 	channelv1 "github.com/xiaofeng/im/server/gen/proto/im/channel/v1"
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	eventv1 "github.com/xiaofeng/im/server/gen/proto/im/event/v1"
+	"github.com/xiaofeng/im/server/internal/auth"
+	"github.com/xiaofeng/im/server/internal/perm"
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
@@ -27,14 +29,17 @@ func (s *MySQLStore) AddMembers(ctx context.Context, in AddMembersInput) (*AddMe
 		return nil, err
 	}
 	operator, err := q.GetChannelMember(ctx, sqlcgen.GetChannelMemberParams{Cid: in.CID, Uid: in.OperatorUID})
+	operatorPtr := &operator
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errs.ErrNotMember
-	}
-	if err != nil {
+		if in.PrincipalRole != auth.RoleAdmin {
+			return nil, errs.ErrNotMember
+		}
+		operatorPtr = nil
+	} else if err != nil {
 		return nil, fmt.Errorf("group: 邀请时查询操作人: %w", err)
 	}
-	if ch.InviteMode == 2 && !hasAdminRole(ch, &operator, in.OperatorUID) {
-		return nil, errs.ErrNoAdminRole
+	if err := checkGroupAction(in.PrincipalRole, ch, operatorPtr, in.OperatorUID, perm.ActionMemberAdd); err != nil {
+		return nil, err
 	}
 	result := &AddMembersResult{}
 	seen := make(map[string]bool, len(in.UIDs))
@@ -113,14 +118,19 @@ func (s *MySQLStore) RemoveMember(ctx context.Context, in RemoveMemberInput) (*R
 		return nil, errs.ErrOwnerCannotQuit
 	}
 	operator, err := q.GetChannelMember(ctx, sqlcgen.GetChannelMemberParams{Cid: in.CID, Uid: in.OperatorUID})
+	operatorPtr := &operator
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errs.ErrNotMember
-	}
-	if err != nil {
+		if in.PrincipalRole != auth.RoleAdmin {
+			return nil, errs.ErrNotMember
+		}
+		operatorPtr = nil
+	} else if err != nil {
 		return nil, fmt.Errorf("group: 移除时查询操作人: %w", err)
 	}
-	if in.Reason == 1 && !hasAdminRole(ch, &operator, in.OperatorUID) {
-		return nil, errs.ErrNoAdminRole
+	if in.Reason == 1 {
+		if err := checkGroupAction(in.PrincipalRole, ch, operatorPtr, in.OperatorUID, perm.ActionMemberRemove); err != nil {
+			return nil, err
+		}
 	}
 	for _, targetUID := range in.TargetUIDs {
 		if in.Reason == 1 && in.OperatorUID == targetUID {
@@ -133,7 +143,7 @@ func (s *MySQLStore) RemoveMember(ctx context.Context, in RemoveMemberInput) (*R
 		if err != nil {
 			return nil, fmt.Errorf("group: 查询移除目标 %s: %w", targetUID, err)
 		}
-		if in.Reason == 1 && target.Role >= 2 && ch.OwnerUid != in.OperatorUID {
+		if in.Reason == 1 && in.PrincipalRole != auth.RoleAdmin && target.Role >= 2 && ch.OwnerUid != in.OperatorUID {
 			return nil, errs.ErrNoAdminRole
 		}
 		if err := q.RemoveChannelMember(ctx, sqlcgen.RemoveChannelMemberParams{Cid: in.CID, Uid: targetUID}); err != nil {

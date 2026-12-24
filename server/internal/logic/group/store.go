@@ -13,7 +13,9 @@ import (
 	channelv1 "github.com/xiaofeng/im/server/gen/proto/im/channel/v1"
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	eventv1 "github.com/xiaofeng/im/server/gen/proto/im/event/v1"
+	"github.com/xiaofeng/im/server/internal/auth"
 	"github.com/xiaofeng/im/server/internal/logic/seqgen"
+	"github.com/xiaofeng/im/server/internal/perm"
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
@@ -57,28 +59,31 @@ type CreateResult struct {
 }
 
 type UpdateInput struct {
-	CID         string
-	OperatorUID string
-	Name        *string
-	Avatar      *string
-	Notice      *string
-	InviteMode  int8
-	Extra       []byte
-	ExtraSet    bool
-	Now         int64
+	CID           string
+	OperatorUID   string
+	PrincipalRole auth.Role
+	Name          *string
+	Avatar        *string
+	Notice        *string
+	InviteMode    int8
+	Extra         []byte
+	ExtraSet      bool
+	Now           int64
 }
 
 type AdminInput struct {
-	CID         string
-	OperatorUID string
-	Now         int64
+	CID           string
+	OperatorUID   string
+	PrincipalRole auth.Role
+	Now           int64
 }
 
 type TransferInput struct {
-	CID         string
-	OperatorUID string
-	NewOwnerUID string
-	Now         int64
+	CID           string
+	OperatorUID   string
+	PrincipalRole auth.Role
+	NewOwnerUID   string
+	Now           int64
 }
 
 type EventResult struct {
@@ -86,10 +91,11 @@ type EventResult struct {
 }
 
 type AddMembersInput struct {
-	CID         string
-	OperatorUID string
-	UIDs        []string
-	Now         int64
+	CID           string
+	OperatorUID   string
+	PrincipalRole auth.Role
+	UIDs          []string
+	Now           int64
 }
 
 type AddMembersResult struct {
@@ -99,11 +105,12 @@ type AddMembersResult struct {
 }
 
 type RemoveMemberInput struct {
-	CID         string
-	OperatorUID string
-	TargetUIDs  []string
-	Reason      uint32
-	Now         int64
+	CID           string
+	OperatorUID   string
+	PrincipalRole auth.Role
+	TargetUIDs    []string
+	Reason        uint32
+	Now           int64
 }
 
 type RemoveMemberResult struct {
@@ -113,26 +120,29 @@ type RemoveMemberResult struct {
 }
 
 type MemberRoleInput struct {
-	CID         string
-	OperatorUID string
-	TargetUID   string
-	Role        int8
-	Now         int64
+	CID           string
+	OperatorUID   string
+	PrincipalRole auth.Role
+	TargetUID     string
+	Role          int8
+	Now           int64
 }
 
 type MuteMemberInput struct {
-	CID         string
-	OperatorUID string
-	TargetUID   string
-	MutedUntil  int64
-	Now         int64
+	CID           string
+	OperatorUID   string
+	PrincipalRole auth.Role
+	TargetUID     string
+	MutedUntil    int64
+	Now           int64
 }
 
 type MuteAllInput struct {
-	CID         string
-	OperatorUID string
-	Muted       bool
-	Now         int64
+	CID           string
+	OperatorUID   string
+	PrincipalRole auth.Role
+	Muted         bool
+	Now           int64
 }
 
 type MySQLStore struct {
@@ -366,14 +376,17 @@ func (s *MySQLStore) UpdateGroup(ctx context.Context, in UpdateInput) (*EventRes
 		return nil, err
 	}
 	member, err := q.GetChannelMember(ctx, sqlcgen.GetChannelMemberParams{Cid: in.CID, Uid: in.OperatorUID})
+	memberPtr := &member
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errs.ErrNotMember
-	}
-	if err != nil {
+		if in.PrincipalRole != auth.RoleAdmin {
+			return nil, errs.ErrNotMember
+		}
+		memberPtr = nil
+	} else if err != nil {
 		return nil, fmt.Errorf("group: 更新时查询操作人角色: %w", err)
 	}
-	if !hasAdminRole(ch, &member, in.OperatorUID) {
-		return nil, errs.ErrNoAdminRole
+	if err := checkGroupAction(in.PrincipalRole, ch, memberPtr, in.OperatorUID, perm.ActionGroupUpdate); err != nil {
+		return nil, err
 	}
 	updated := &eventv1.ChannelUpdated{}
 	params := sqlcgen.UpdateChannelParams{
@@ -429,8 +442,8 @@ func (s *MySQLStore) DismissGroup(ctx context.Context, in AdminInput) (*EventRes
 	if err != nil {
 		return nil, err
 	}
-	if ch.OwnerUid != in.OperatorUID {
-		return nil, errs.ErrNoAdminRole
+	if err := checkGroupAction(in.PrincipalRole, ch, nil, in.OperatorUID, perm.ActionGroupDismiss); err != nil {
+		return nil, err
 	}
 	result, err := allocEvent(ctx, s.alloc, tx, in.CID, in.OperatorUID, in.Now,
 		eventv1.EventType_EVENT_CHANNEL_DISMISSED, &eventv1.Event_ChannelDismissed{ChannelDismissed: &eventv1.ChannelDismissed{}})
@@ -457,8 +470,8 @@ func (s *MySQLStore) TransferGroup(ctx context.Context, in TransferInput) (*Even
 	if err != nil {
 		return nil, err
 	}
-	if ch.OwnerUid != in.OperatorUID {
-		return nil, errs.ErrNoAdminRole
+	if err := checkGroupAction(in.PrincipalRole, ch, nil, in.OperatorUID, perm.ActionGroupTransfer); err != nil {
+		return nil, err
 	}
 	if ch.OwnerUid == in.NewOwnerUID {
 		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "新群主不能与当前群主相同")
@@ -509,6 +522,27 @@ func lockActiveGroup(ctx context.Context, q *sqlcgen.Queries, cid string) (*sqlc
 		return nil, errs.ErrGroupDismissed
 	}
 	return &ch, nil
+}
+
+func checkGroupAction(role auth.Role, ch *sqlcgen.Channel, member *sqlcgen.ChannelMember, uid string, action perm.Action) error {
+	if role == "" {
+		role = auth.RoleUser
+	}
+	ctx := perm.Context{IsGroup: true, InviteMode: ch.InviteMode, IsOwner: ch.OwnerUid == uid}
+	if member != nil {
+		ctx.IsMember = true
+		ctx.GroupRole = member.Role
+	}
+	if ctx.IsOwner {
+		ctx.IsMember = true
+		if ctx.GroupRole < 3 {
+			ctx.GroupRole = 3
+		}
+	}
+	if action != perm.ActionMemberAdd {
+		ctx.IsMember = true
+	}
+	return (perm.Policy{}).Authorize(perm.Principal{Role: role}, action, ctx)
 }
 
 func hasAdminRole(ch *sqlcgen.Channel, member *sqlcgen.ChannelMember, uid string) bool {
