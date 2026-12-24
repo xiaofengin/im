@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -74,6 +75,34 @@ type Config struct {
 	Observability ObservabilityConfig `json:"observability"`
 	// API 是 REST API 角色配置（P12-1）。
 	API APIConfig `json:"api"`
+	// Webhook 是 Webhook 分发角色配置（P12-3）。
+	Webhook WebhookConfig `json:"webhook"`
+}
+
+// WebhookSubscription 是一个业务方回调订阅配置（热更新生效）。
+type WebhookSubscription struct {
+	// ID 是订阅唯一标识（写入请求头 X-IM-Webhook-Id 与死信表）。
+	ID string `json:"id"`
+	// URL 是业务方接收 POST JSON 的 HTTPS/HTTP 地址。
+	URL string `json:"url"`
+	// Secret 是 HMAC-SHA256 签名密钥（请求头 X-IM-Signature）。
+	Secret string `json:"secret"`
+	// Events 是订阅的事件名（如 message.new、member.added），空或 "*" 表示全部。
+	Events []string `json:"events"`
+	// CIDs 可选：只推送这些会话的事件；为空表示全部会话。
+	CIDs []string `json:"cids"`
+}
+
+// WebhookConfig 是 Webhook 角色配置。
+type WebhookConfig struct {
+	Subscriptions []WebhookSubscription `json:"subscriptions"`
+	GroupID       string                `json:"group_id"`     // Kafka 消费组，默认 "im-webhook"（user 事件加 "-user" 后缀）
+	MaxAttempts   int                   `json:"max_attempts"` // 最大投递次数（含首次），默认 6
+	BaseBackoff   Duration              `json:"base_backoff"` // 指数退避基数，默认 2s
+	MaxBackoff    Duration              `json:"max_backoff"`  // 单次退避上限，默认 60s
+	Timeout       Duration              `json:"timeout"`      // 单次 HTTP 请求超时，默认 10s
+	Workers       int                   `json:"workers"`      // 并发投递 worker 数，默认 16
+	QueueSize     int                   `json:"queue_size"`   // 内存队列容量（满时阻塞拉取形成背压），默认 1024
 }
 
 // APIConfig 是 REST API 服务配置。
@@ -531,6 +560,15 @@ func Default() *Config {
 				ReadReceipts:      false,
 			},
 		},
+		Webhook: WebhookConfig{
+			GroupID:     "im-webhook",
+			MaxAttempts: 6,
+			BaseBackoff: Duration(2 * time.Second),
+			MaxBackoff:  Duration(60 * time.Second),
+			Timeout:     Duration(10 * time.Second),
+			Workers:     16,
+			QueueSize:   1024,
+		},
 		API: APIConfig{
 			Listen:          ":8081",
 			SignatureWindow: Duration(5 * time.Minute),
@@ -799,6 +837,29 @@ func (c *Config) Validate() error {
 	for id, secret := range c.API.Keys {
 		if strings.TrimSpace(id) == "" || secret == "" {
 			errs = append(errs, "api.keys 的 key 与 secret 均不能为空")
+		}
+	}
+	if c.Webhook.GroupID == "" {
+		errs = append(errs, "webhook.group_id 不能为空")
+	}
+	if c.Webhook.MaxAttempts < 1 {
+		errs = append(errs, "webhook.max_attempts 必须大于等于 1")
+	}
+	if c.Webhook.BaseBackoff <= 0 || c.Webhook.MaxBackoff < c.Webhook.BaseBackoff {
+		errs = append(errs, "webhook 退避配置非法：需 0 < base_backoff <= max_backoff")
+	}
+	if c.Webhook.Timeout <= 0 || c.Webhook.Workers < 1 || c.Webhook.QueueSize < 1 {
+		errs = append(errs, "webhook.timeout/workers/queue_size 必须大于 0")
+	}
+	seenSubs := map[string]bool{}
+	for i, sub := range c.Webhook.Subscriptions {
+		if sub.ID == "" || seenSubs[sub.ID] {
+			errs = append(errs, fmt.Sprintf("webhook.subscriptions[%d] id 为空或重复", i))
+		}
+		seenSubs[sub.ID] = true
+		u, uErr := url.Parse(sub.URL)
+		if uErr != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			errs = append(errs, fmt.Sprintf("webhook.subscriptions[%d] url 必须是有效的 HTTP(S) 地址", i))
 		}
 	}
 	for _, ct := range []struct {

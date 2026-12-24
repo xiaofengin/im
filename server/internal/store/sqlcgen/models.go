@@ -189,3 +189,20 @@ type UserSeq struct {
 	MinSeq    uint64
 	UpdatedAt int64
 }
+
+// Webhook 死信记录
+type WebhookDeadLetter struct {
+	ID uint64
+	// Webhook 订阅 ID
+	WebhookID string
+	// 事件类型码，见 protocol.md §5
+	EventType int16
+	Cid       string
+	// channel_seq 或 user_seq
+	Seq uint64
+	// Event protobuf 原始字节
+	Payload   []byte
+	LastError string
+	Attempts  int32
+	CreatedAt int64
+}

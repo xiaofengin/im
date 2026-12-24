@@ -163,6 +163,16 @@
     "request_timeout": "15s",
     "logic_addrs": []
   },
+  "webhook": {
+    "subscriptions": [],
+    "group_id": "im-webhook",
+    "max_attempts": 6,
+    "base_backoff": "2s",
+    "max_backoff": "60s",
+    "timeout": "10s",
+    "workers": 16,
+    "queue_size": 1024
+  },
   "channel_types": {
     "messaging": {
       "enabled": true,

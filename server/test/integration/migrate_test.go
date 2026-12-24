@@ -73,8 +73,8 @@ func TestMigrateUpDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v != 1 {
-		t.Errorf("版本 = %d, want 1", v)
+	if v != 2 {
+		t.Errorf("版本 = %d, want 2", v)
 	}
 
 	db, err := sql.Open("mysql", dsn())
@@ -88,7 +88,7 @@ func TestMigrateUpDownUp(t *testing.T) {
 		"users", "devices", "user_seqs", "user_events",
 		"channels", "channel_members", "user_conversations",
 		"channel_events", "messages", "user_hidden_messages",
-		"janitor_progress",
+		"janitor_progress", "webhook_dead_letters",
 	}
 	for _, name := range want {
 		if !got[name] {
