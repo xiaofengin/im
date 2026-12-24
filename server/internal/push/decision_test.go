@@ -74,23 +74,23 @@ func TestPrivacyModeAndSummary(t *testing.T) {
 	ev := textEvent(t, "bob", "机密合同密码 123456")
 	devices := []DeviceToken{{DeviceID: "d-apns", Provider: "apns", Token: "tok1", DeviceClass: "mobile"}}
 
-	targets := BuildDeviceTargets(ev, "Bob", "", "full", RecipientSettings{UID: "alice"}, devices, map[string]OnlineRoute{}, false)
-	if len(targets) != 1 || targets[0].Title != "Bob" || !strings.Contains(targets[0].Body, "机密合同密码") || targets[0].CollapseID != "s:alice:bob" {
+	targets := BuildDeviceTargets(ev, "Bob", "", "full", RecipientSettings{UID: "alice"}, devices, map[string]OnlineRoute{}, false, 5)
+	if len(targets) != 1 || targets[0].Title != "Bob" || !strings.Contains(targets[0].Body, "机密合同密码") || targets[0].CollapseID != "s:alice:bob" || targets[0].Badge != 5 {
 		t.Fatalf("full 模式标题正文异常: %+v", targets)
 	}
 
-	hideTargets := BuildDeviceTargets(ev, "Bob", "", "hide_content", RecipientSettings{UID: "alice"}, devices, map[string]OnlineRoute{}, false)
+	hideTargets := BuildDeviceTargets(ev, "Bob", "", "hide_content", RecipientSettings{UID: "alice"}, devices, map[string]OnlineRoute{}, false, 5)
 	if len(hideTargets) != 1 || strings.Contains(hideTargets[0].Body, "机密") || !hideTargets[0].HideContent {
 		t.Fatalf("全局隐私模式应隐藏正文: %+v", hideTargets)
 	}
 
 	// 用户级覆盖：全局 hide_content 但用户隐私设为 full → 显示摘要
-	override := BuildDeviceTargets(ev, "Bob", "群A", "hide_content", RecipientSettings{UID: "alice", Privacy: "full"}, devices, map[string]OnlineRoute{}, false)
+	override := BuildDeviceTargets(ev, "Bob", "群A", "hide_content", RecipientSettings{UID: "alice", Privacy: "full"}, devices, map[string]OnlineRoute{}, false, 5)
 	if len(override) != 1 || override[0].Title != "群A" || !strings.Contains(override[0].Body, "机密") {
 		t.Fatalf("用户隐私覆盖未生效: %+v", override)
 	}
 	// extra JSON 覆盖
-	extraTarget := BuildDeviceTargets(ev, "Bob", "", "full", RecipientSettings{UID: "alice", Extra: `{"hide_push_content":true}`}, devices, map[string]OnlineRoute{}, false)
+	extraTarget := BuildDeviceTargets(ev, "Bob", "", "full", RecipientSettings{UID: "alice", Extra: `{"hide_push_content":true}`}, devices, map[string]OnlineRoute{}, false, 5)
 	if len(extraTarget) != 1 || strings.Contains(extraTarget[0].Body, "机密") {
 		t.Fatalf("extra JSON 隐私覆盖未生效: %+v", extraTarget)
 	}

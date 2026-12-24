@@ -57,6 +57,7 @@ type DevicePushTarget struct {
 	CID         string
 	Seq         uint64
 	Idx         uint64
+	Badge       int64
 	CollapseID  string
 	HideContent bool
 }
@@ -188,6 +189,7 @@ func BuildDeviceTargets(
 	devices []DeviceToken,
 	online map[string]OnlineRoute,
 	foregroundPush bool,
+	badge int64,
 ) []DevicePushTarget {
 	msg, ok := RecipientShouldReceive(ev, conv.UID, conv)
 	if !ok {
@@ -221,6 +223,7 @@ func BuildDeviceTargets(
 			CID:         ev.Cid,
 			Seq:         ev.ChannelSeq,
 			Idx:         ev.MsgIndex,
+			Badge:       badge,
 			CollapseID:  ev.Cid,
 			HideContent: hide,
 		})
