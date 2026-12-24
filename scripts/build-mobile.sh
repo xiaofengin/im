@@ -15,9 +15,13 @@ export IM_MOBILE_TOOLS_DIR="$TOOLS_DIR"
 export IM_MOBILE_CLANG_WRAPPER="$ROOT/scripts/mobile-clang.sh"
 
 cd "$ROOT/sdk/core"
-PATH="$TOOLS_DIR:$PATH" go tool gomobile bind -a -tags=sqlite_fts5 -ldflags='-s -w' -trimpath \
+# -gcflags=all=-l 关闭编译器内联以控制 iOS 包体在 12MiB 内（P11-1 实测 12.23MiB -> 11.35MiB）
+export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+export GOPROXY="${IM_MOBILE_GOPROXY:-https://goproxy.cn,direct}"
+export GOSUMDB=off
+PATH="$TOOLS_DIR:$PATH" go tool gomobile bind -a -tags=sqlite_fts5 -gcflags=all=-l -ldflags='-s -w' -trimpath \
   -target=ios -o "$OUT/IMCore.xcframework" ./api
-go tool gomobile bind -tags=sqlite_fts5 -ldflags='-s -w' -trimpath \
+go tool gomobile bind -tags=sqlite_fts5 -gcflags=all=-l -ldflags='-s -w' -trimpath \
   -target=android -o "$OUT/IMCore.aar" ./api
 
 optimize_ios_slice() {

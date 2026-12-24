@@ -180,12 +180,12 @@ migrate-version: build ## 查看当前 schema 版本
 # ---------- SDK ----------
 
 .PHONY: sdk-ios
-sdk-ios: ## 编译 iOS .xcframework（P11）
-	@echo "待 P11 实现：gomobile bind -target=ios"
+sdk-ios: ## 编译 iOS .xcframework（arm64 真机 + arm64/x86_64 模拟器，逐架构 ≤12MiB）
+	bash $(ROOT)/scripts/sdk-ios.sh
 
 .PHONY: sdk-android
-sdk-android: ## 编译 Android .aar（P11）
-	@echo "待 P11 实现：gomobile bind -target=android"
+sdk-android: ## 编译 Android .aar（arm64-v8a、armeabi-v7a、x86_64，逐 ABI ≤12MiB）
+	bash $(ROOT)/scripts/sdk-android.sh
 
 .PHONY: sdk-flutter
 sdk-flutter: ## 生成 Flutter 插件（P11）

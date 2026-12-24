@@ -161,3 +161,9 @@
 - 时间：2026-12-24
 - 标志：消息操作（P5）、群聊（P6）、REST API / Webhook / 文件上传（P12）、会话创建与权限、禁用禁言、限流（P7 已完成部分）全部落地并记录。
 - 验证：全量 `make test`（含 `-race`）、`make vet`、`make build`、`make build-imcli`、常规 `make test-integration`、全量弱网 `make test-weak-network`（150ms latency / 50ms jitter / 512KB/s 下游）全部通过。P12-1/2/3/4/5 与 P7-2/3/5/6/12/13 均已独立提交并推送 origin/main。
+
+## P11 iOS / Android / Flutter SDK
+
+| 编号 | 任务 | 状态 | 提交 | 备注 |
+|---|---|---|---|---|
+| P11-1 | gomobile 构建脚本：iOS（arm64 真机 + arm64/x86_64 模拟器）、Android（arm64-v8a、armeabi-v7a、x86_64）；`-ldflags="-s -w" -trimpath` | 完成 | | 新增 `scripts/mobile-common.sh`（xcrun/clang wrapper 临时目录与 PATH 注入、子环境 GOPROXY/GOSUMDB=off/GOTOOLCHAIN=local 避免 gomobile 内部 `go mod tidy` 访问 sum.golang.org 超时、Go 符号裁剪重打包与 12MiB 检查函数），`scripts/sdk-ios.sh` 与 `scripts/sdk-android.sh`；Makefile `sdk-ios` / `sdk-android` 由占位改为真实目标（产物分别在 `sdk/ios/Frameworks/IMCore.xcframework`、`sdk/android/imcore/libs/IMCore.aar`，已被 `.gitignore` 忽略）。实测发现自 M2 后 iOS 二进制增长至 12.23MiB 超出 12MiB 上限，引入 `-gcflags=all=-l`（关闭编译器内联控代码膨胀）后真机 arm64 降至 11.35MiB，同步应用于 `sdk-ios.sh`、`sdk-android.sh` 与 `build-mobile.sh`（保持 M2 验收命令同样通过）。本机实测：`make sdk-ios`（真机 arm64 11.35MiB、模拟器 arm64 11.35MiB / x86_64 10.93MiB，lipo 架构确认）通过；`make sdk-android` 精确三 ABI（arm64-v8a 10.31MiB、armeabi-v7a 10.17MiB、x86_64 11.13MiB）通过并修正 pipefail 下 grep -q SIGPIPE 误判；`make build-mobile` 全量复测含 Objective-C 消费者链接冒烟通过 |
