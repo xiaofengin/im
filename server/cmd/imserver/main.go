@@ -168,7 +168,6 @@ func run() error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// 优雅退出总超时：作为兜底，避免某个角色卡死导致进程无法退出。
 	done := make(chan error, 1)
 	go func() {
 		done <- app.Run(runCtx, roles, log, app.Options{
@@ -176,18 +175,43 @@ func run() error {
 		})
 	}()
 
-	select {
-	case err := <-done:
+	return waitForRunWithShutdownBudget(done, ctx.Done(), cfg.Server.ShutdownTimeout.Std()+cfg.Server.RoleStopTimeout.Std(), func(err error) {
 		if err != nil {
 			log.Error("imserver 异常退出", "err", err)
 		} else {
 			log.Info("imserver 已退出")
 		}
-		return err
-	case <-time.After(cfg.Server.ShutdownTimeout.Std() + cfg.Server.RoleStopTimeout.Std()):
+	}, func() {
 		log.Error("优雅退出超时，强制退出",
-			"shutdown_timeout", cfg.Server.ShutdownTimeout,
-			"role_stop_timeout", cfg.Server.RoleStopTimeout)
+			"shutdown_timeout", cfg.Server.ShutdownTimeout.Std().String(),
+			"role_stop_timeout", cfg.Server.RoleStopTimeout.Std().String())
+	})
+}
+
+// waitForRunWithShutdownBudget 只在收到退出信号（shutdownSignal 关闭）后才启动停机兜底超时。
+// 原先直接在 select 中 time.After(shutdown+stop)，会从进程启动起无条件计时，导致正常运行的 imserver 到点自杀。
+func waitForRunWithShutdownBudget(done <-chan error, shutdownSignal <-chan struct{}, budget time.Duration, onDone func(error), onTimeout func()) error {
+	select {
+	case err := <-done:
+		if onDone != nil {
+			onDone(err)
+		}
+		return err
+	case <-shutdownSignal:
+	}
+
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if onDone != nil {
+			onDone(err)
+		}
+		return err
+	case <-timer.C:
+		if onTimeout != nil {
+			onTimeout()
+		}
 		return errors.New("优雅退出超时")
 	}
 }

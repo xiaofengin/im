@@ -64,6 +64,7 @@ func main() {
 		groupCount    = flag.Int("groups", 100, "压测群数量")
 		groupSize     = flag.Int("group-size", 50, "每群成员数")
 		payloadSize   = flag.Int("payload", 32, "文本附加填充字节数")
+		srcIPsFlag    = flag.String("src-ips", "", "可选逗号分隔的本地源 IP 列表（用于多 IP 交叉突破单 IP 临时端口数上限）")
 		uidPrefix     = flag.String("uid-prefix", "stress", "压测用户 UID 前缀")
 		groupPrefix   = flag.String("group-prefix", "sg", "压测群 cid 中段前缀（cid 为 g:<group-prefix><序号>）")
 		jwtKey        = flag.String("jwt-key", "deploy/dev/keys/jwt_private.pem", "JWT ES256 私钥 PEM 路径")
@@ -175,12 +176,35 @@ func main() {
 	}
 
 	m := newConnMetrics()
-	hc := sharedHTTPClient(maxInt(*conns*2, 10000))
+	// 构造 (dst URL × src IP) 叉乘对并按槽位均匀分配，避免 dst/src 同步步进只覆盖对角线组合
+	srcIPs := []string{""}
+	if strings.TrimSpace(*srcIPsFlag) != "" {
+		srcIPs = strings.Split(*srcIPsFlag, ",")
+		for i := range srcIPs {
+			srcIPs[i] = strings.TrimSpace(srcIPs[i])
+		}
+	}
+	type dstSrc struct{ url, src string }
+	var pairs []dstSrc
+	for _, u := range wsURLs {
+		for _, s := range srcIPs {
+			pairs = append(pairs, dstSrc{u, s})
+		}
+	}
+	clientsByIP := make(map[string]*http.Client)
+	for _, s := range srcIPs {
+		clientsByIP[s] = sharedHTTPClientForIP(maxInt(*conns*2, 10000), s)
+	}
 	slots := make([]atomic.Pointer[StressConn], poolSize)
 	slotURLs := make([]string, poolSize)
+	slotClients := make([]*http.Client, poolSize)
 	for i := 0; i < poolSize; i++ {
-		slotURLs[i] = wsURLs[i%len(wsURLs)]
+		p := pairs[i%len(pairs)]
+		slotURLs[i] = p.url
+		slotClients[i] = clientsByIP[p.src]
 	}
+	hc := clientsByIP[""]
+	_ = hc
 
 	// 阶段 1：按 -dial-rate 爬坡建立 N 连接
 	log.Printf("[stress] 开始爬坡建立 %d 连接（rate=%d/s，网关数 %d）...", *conns, *dialRate, len(wsURLs))
@@ -197,7 +221,7 @@ func main() {
 		go func() {
 			defer dialWg.Done()
 			for idx := range dialJobs {
-				c, err := dialAuth(ctx, slotURLs[idx], tokens[idx], userID(*uidPrefix, idx), fmt.Sprintf("sdev-%s-%06d", *uidPrefix, idx), hc, m)
+				c, err := dialAuth(ctx, slotURLs[idx], tokens[idx], userID(*uidPrefix, idx), fmt.Sprintf("sdev-%s-%06d", *uidPrefix, idx), slotClients[idx], m)
 				if err != nil {
 					m.ConnectFails.Add(1)
 					continue
@@ -219,7 +243,7 @@ func main() {
 
 	// 重连监督循环（贯穿全程，直至 ctx 取消）
 	if *autoReconnect {
-		go reconnectLoop(ctx, slots, slotURLs, tokens, *uidPrefix, *groupPrefix, *conns, hc, m, maxInt(*reconnectRate, 16))
+		go reconnectLoop(ctx, slots, slotURLs, slotClients, tokens, *uidPrefix, *groupPrefix, *conns, m, maxInt(*reconnectRate, 16))
 	}
 
 	// 预热期：维持连接，不开发送 worker
@@ -244,8 +268,11 @@ func main() {
 	defer stopMeasure()
 
 	// 发送 worker 池
-	numWorkers := maxInt(32, minInt(int(float64(*conns)*(*sendRatio)), 2000))
-	if *rate <= 0 {
+	numWorkers := 0
+	if *sendRatio > 0 {
+		numWorkers = maxInt(32, minInt(int(float64(*conns)*(*sendRatio)), 2000))
+	}
+	if *rate <= 0 && *sendRatio > 0 {
 		numWorkers = maxInt(200, minInt(int(float64(*conns)*(*sendRatio)), 4000))
 	}
 	padding := strings.Repeat("x", maxInt(*payloadSize, 0))
@@ -315,7 +342,7 @@ func main() {
 
 	statsT := time.NewTicker(*statsInterval)
 	defer statsT.Stop()
-	peakOnline := m.Connected.Load()
+	peakOnline := m.PeakConnected.Load()
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
@@ -355,8 +382,8 @@ func main() {
 	<-loopDone
 
 	onlineEnd := m.Connected.Load()
-	if onlineEnd > peakOnline {
-		peakOnline = onlineEnd
+	if m.PeakConnected.Load() > peakOnline {
+		peakOnline = m.PeakConnected.Load()
 	}
 	elapsed := time.Since(startMeasure).Seconds()
 	summary := Summary{
@@ -415,7 +442,7 @@ func isConnClosed(c *StressConn) bool {
 	}
 }
 
-func reconnectLoop(ctx context.Context, slots []atomic.Pointer[StressConn], slotURLs, tokens []string, uidPrefix, groupPrefix string, targetConns int, hc *http.Client, m *connMetrics, maxConcurrent int) {
+func reconnectLoop(ctx context.Context, slots []atomic.Pointer[StressConn], slotURLs []string, slotClients []*http.Client, tokens []string, uidPrefix, groupPrefix string, targetConns int, m *connMetrics, maxConcurrent int) {
 	if maxConcurrent < 1 {
 		maxConcurrent = 1
 	}
@@ -461,7 +488,7 @@ func reconnectLoop(ctx context.Context, slots []atomic.Pointer[StressConn], slot
 						}
 					}
 					for ctx.Err() == nil {
-						nc, err := dialAuth(ctx, slotURLs[idx], tokens[idx], userID(uidPrefix, idx), fmt.Sprintf("sdev-%s-%06d", uidPrefix, idx), hc, m)
+						nc, err := dialAuth(ctx, slotURLs[idx], tokens[idx], userID(uidPrefix, idx), fmt.Sprintf("sdev-%s-%06d", uidPrefix, idx), slotClients[idx], m)
 						if err == nil {
 							m.Reconnects.Add(1)
 							slots[idx].Store(nc)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -23,17 +24,28 @@ import (
 const stressExtraMagic = "IMSTRS01" // TextContent.extra 前 8 字节魔数，后 8 字节毫秒发送时间戳
 
 type connMetrics struct {
-	Connected    *atomic.Int64 // 当前在线连接数
-	ConnectTotal *atomic.Int64 // 累计成功鉴权连接数
-	ConnectFails *atomic.Int64
-	Reconnects   *atomic.Int64
-	ClosedBy4011 *atomic.Int64
-	ClosedBy4010 *atomic.Int64
-	ClosedBy4002 *atomic.Int64
-	OtherCloses  *atomic.Int64
-	MsgsReceived *atomic.Int64 // 接收到的 message.new 事件条数（含群聊扩散扇出）
-	ackHist      *LatencyHist
-	e2eHist      *LatencyHist
+	Connected     *atomic.Int64 // 当前在线连接数
+	PeakConnected atomic.Int64
+	ConnectTotal  *atomic.Int64 // 累计成功鉴权连接数
+	ConnectFails  *atomic.Int64
+	Reconnects    *atomic.Int64
+	ClosedBy4011  *atomic.Int64
+	ClosedBy4010  *atomic.Int64
+	ClosedBy4002  *atomic.Int64
+	OtherCloses   *atomic.Int64
+	MsgsReceived  *atomic.Int64 // 接收到的 message.new 事件条数（含群聊扩散扇出）
+	ackHist       *LatencyHist
+	e2eHist       *LatencyHist
+}
+
+func (m *connMetrics) addConnected(delta int64) {
+	cur := m.Connected.Add(delta)
+	for {
+		p := m.PeakConnected.Load()
+		if cur <= p || m.PeakConnected.CompareAndSwap(p, cur) {
+			return
+		}
+	}
 }
 
 func newConnMetrics() *connMetrics {
@@ -63,12 +75,20 @@ type StressConn struct {
 }
 
 func sharedHTTPClient(maxConns int) *http.Client {
+	return sharedHTTPClientForIP(maxConns, "")
+}
+
+func sharedHTTPClientForIP(maxConns int, localIP string) *http.Client {
 	if maxConns <= 0 {
 		maxConns = 200000
 	}
+	d := &net.Dialer{Timeout: 15 * time.Second}
+	if localIP != "" {
+		d.LocalAddr = &net.TCPAddr{IP: net.ParseIP(localIP)}
+	}
 	return &http.Client{Transport: &http.Transport{
 		MaxIdleConns: maxConns, MaxIdleConnsPerHost: maxConns,
-		DisableCompression: true,
+		DisableCompression: true, DialContext: d.DialContext,
 	}}
 }
 
@@ -121,7 +141,7 @@ func dialAuth(ctx context.Context, wsURL, token, uid, devID string, hc *http.Cli
 		}
 	}
 
-	m.Connected.Add(1)
+	m.addConnected(1)
 	m.ConnectTotal.Add(1)
 	go c.readLoop()
 	return c, nil
@@ -253,7 +273,7 @@ func (c *StressConn) SendMsg(ctx context.Context, cid, text string) (time.Durati
 func (c *StressConn) finish() {
 	c.closeOnce.Do(func() {
 		close(c.done)
-		c.m.Connected.Add(-1)
+		c.m.addConnected(-1)
 		_ = c.ws.CloseNow()
 	})
 }
