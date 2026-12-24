@@ -135,3 +135,80 @@ P14 的四项任务本质上要求**生产环境、真实用户/内部员工以�
 
 **如实说明**：本地 OrbStack K8s 未安装 ingress-nginx 控制器，因此本次实测验证了 **K8s 集群中灰度 Deployment/Service/Ingress 对象与权重注解的真实下发、Ready 门禁与 Helm 生命周期回收**，未验证 Nginx 控制器实际按 1/10/50 转发流量的比例；也未做每级 ≥24h 的真实时间停留。
 
+---
+
+## 5. P14-4 回滚预案与本地演练实测报告
+
+### 5.1 回滚决策与时限目标
+
+- **决策 SLA**：红线条件命中后值班同学 **10 分钟内确认执行回滚**，无需逐级上升审批（事先获授权的应急操作）；若证据明确由自动门禁脚本判定，直接自动执行。
+- **RTO 目标**：K8s Helm 回滚 **< 2 分钟**（本次本地实测 `helm rollback --wait` **2 秒**完成命令返回，加上旧 Pod 清理收敛秒级完成，远小于 2 分钟目标）；单机形态 `upgrade.sh` 自动回滚实测在数十秒内完成（P13-8 实测），涉及数据库备份恢复的数据回滚视数据量单独评估（如 P13-11 79MB 压缩备份恢复实测在分钟级完成）。
+- **数据库铁律**：
+  - 回滚代码前先确认本次升级是否执行了**破坏性数据库迁移**（删表/删列/改窄字段/不可逆数据改写）。本项目当前 `0001_init.sql`、`0002_webhook_dlq.sql` 及常规增量均为向后兼容设计，**代码回滚通常不需要回滚 schema**。
+  - 若新版本已执行不兼容迁移，**不要只回滚镜像**——先用 `backup/last-upgrade.env` 指向的升级前自动备份（单机）或生产 PITR（binlog/云快照，K8s）制定数据恢复方案后执行 `restore.sh` / PITR，避免旧代码读写不兼容的新表结构。
+  - 检查 Redis/Kafka 新 key 格式或新消费组 offset：纯加字段 protobuf 消息向后兼容可安全回放；消费组重置 offset 必须谨慎（参考 runbook 禁忌）。
+
+### 5.2 K8s（Helm）回滚 SOP
+
+1. **灰度期回滚（推荐先切流量再清理）**：若还在 `1%/10%/50%` 阶段，最快止血是先把灰度 Ingress 权重归零或直接禁用灰度：
+   ```bash
+   helm upgrade im deploy/helm/imserver -n im-prod -f values-prod.yaml --set canary.enabled=false --wait
+   ```
+   该操作只把 `/ws` 的 canary Ingress 删除，存量流量回到稳定版 Service，客户端 WS 重连自动连回稳定网关（P13-10 已验证客户端断连幂等重试零丢失）。若灰度与稳定共用旧 `image.tag` 直接原地改主版本镜像（如预发/全量阶段），走第 2 步。
+2. **主版本 Helm 回滚**：
+   ```bash
+   helm history im -n im-prod
+   # 指定明确的上一稳定 revision（也可用 helm rollback im -n im-prod 回到最近一版）
+   helm rollback im <PREV_REVISION> -n im-prod --wait --timeout 5m
+   kubectl -n im-prod get pods -l app.kubernetes.io/name=imserver --watch
+   ```
+   若预升级迁移 hook Job 在 `pre-upgrade` 阶段失败导致 `helm upgrade` 中止：此时工作负载尚未更新或旧 ReplicaSet 仍在，先 `helm status` / `kubectl get pods` 确认；如已产生失败 hook 状态，执行 `helm rollback` 到上一稳定 revision 并先修复迁移脚本兼容性后重新发布（`before-hook-creation` 会自动清理上次失败残留 Job）。
+3. **回滚后 30 分钟观察清单**：
+   - `helm status` 为 `deployed`，`helm history` 新增一条 `Rollback to <REV>` 记录；
+   - Deployment 所有 Pod 镜像 tag 均为旧稳定版、无残留坏版本 Pod、Ready 副本数 = spec 期望；
+   - 服务 ClusterIP/Ingress `/healthz` 返回 200，WS 握手 AUTH 成功；
+   - 用测试账号完成「发消息 ACK → 对端在线收到 → 断线重连 301 离线同步无重复/无空洞」；
+   - 观察 15–30m `ImServerDown`、`ImConnectionsDrop`、`ImLogicErrorRateHigh`、`ImMessageLatencyP99High` 无告警，指标回到回滚前稳定组基线；
+   - 48h 内出具故障复盘（根因、触发与回滚时间线、为什么预发/门禁未拦截、改进项）。
+
+### 5.3 单机（compose + 脚本）回滚 SOP
+
+```bash
+# 首选：回滚到上一次 upgrade.sh 记录的升级前镜像（自动恢复上次 config.json 快照）
+sudo /opt/im-single/scripts/upgrade.sh --rollback
+# 或显式指定镜像 tag：
+sudo /opt/im-single/scripts/upgrade.sh --rollback --to-image im/imserver:<稳定tag>
+# 若升级带不兼容数据变更（极端情况），再执行数据恢复（恢复脚本会先自动做一份当前数据安全备份）：
+sudo /opt/im-single/scripts/restore.sh --from backup/pre-upgrade-<时间戳> --yes
+```
+回滚后脚本内部已执行 `wait_service_healthy imserver`（默认 180s，可用 `HEALTH_TIMEOUT_SEC` 调整）+ `/healthz` 检查 + Nginx 重启刷新上游 DNS。
+
+### 5.4 本地真实 K8s 回滚演练记录（已执行通过）
+
+环境：本地真实 K8s（`v1.36.5+orb1`），独立命名空间 `im-p14-drill2`，Helm release `imdeploy`，`replicaCount=2` 网关，`maxSurge=1 / maxUnavailable=0`，探针使用生产同款 `/healthz` 与 metrics `startupProbe`。
+
+镜像准备（真实 `docker build` Linux arm64 镜像，OrbStack K8s 直接复用本机 Docker 镜像存储）：
+- `im/imserver:p14-good`：正常 `imserver` 二进制；
+- `im/imserver:p14-broken1`：把容器内 `/app/imserver` 文件替换为 `#!/bin/sh\nexec sleep 3600` 脚本——因此进程虽然 `Running` 但**永不监听 WS 8080 与 metrics 9090**，启动/就绪探针必然失败（专门用于验证滚动健康门禁；首次测试用 Dockerfile ENTRYPOINT 覆盖失败是因为 Helm 模板显式指定了 `command: ["/app/imserver"]` 覆盖了镜像 ENTRYPOINT，改替换二进制文件后生效）。
+
+演练时间线与实测数值（原始日志留存于本地 `/tmp/p14-k8s-drill2.log`，演练结束后集群资源已卸载清理）：
+
+| 步骤 | 命令 / 动作 | 实测结果与断言 |
+| --- | --- | --- |
+| 0. 干净基线安装 | `helm install imdeploy`（`image.tag=p14-good`） | **revision 1** `STATUS: deployed`，2 个 Pod 均 `1/1 Running` Ready，镜像均为 `im/imserver:p14-good` |
+| 1. 发布坏版本（带健康门禁） | `helm upgrade imdeploy --set image.tag=p14-broken1 --wait --timeout 20s` | **exit code = 1**，精确在 **20s** 触发 `context deadline exceeded` 健康门禁超时；生成 revision 2（`helm history` 状态 **`failed`**） |
+| 2. 坏滚动期间业务连续性检查 | 检查 Pod 就绪分布与 ClusterIP Service | 就绪的 `p14-good` Pod = **2**（`maxUnavailable=0` 保证老副本一个没少），就绪的 `p14-broken1` Pod = **0**（唯一激增的坏 Pod `0/1 Running` 被 readiness/startup 探针挡在 Service Endpoints 之外）；从集群内通过 `imdeploy-imserver-gateway:8080/healthz` 连续请求 5 次，返回 **`ok` 5/5**——**坏版本发布期间对外服务零中断** |
+| 3. 执行正式 Helm 回滚 | `helm rollback imdeploy 1 -n im-p14-drill2 --wait --timeout 120s` | 输出 `Rollback was a success!`，**exit code = 0，命令耗时 2 秒**，生成 revision 3（`Rollback to 1`） |
+| 4. 回滚后状态收敛核对 | 最多轮询 30s 等待旧失败 RS 清理后检查 | 存活非删除 Pod 数 = **2**、Ready `p14-good` Pod = **2**、残留坏镜像 Pod = **0**（3 个 Pod 里那个 `Terminating` 坏 Pod 也已退出清理），集群内 ClusterIP `/healthz` 返回 **`ok`** |
+| 5. 清理演练环境 | `helm uninstall` + `kubectl delete namespace` + 关闭 OrbStack K8s 还原 `cpu=10` | Release 成功卸载；演练命名空间进入删除；OrbStack VM 重启后 `CPUs=10`、4 个 dev 中间件容器全部 `healthy` |
+
+结合 P13-8 在单机隔离环境实测的「坏镜像升级健康门禁失败自动回滚」（`upgrade.sh` 升级到 `/bin/false` 镜像自动切回 v2 恢复 healthy）与「手动 `--rollback` 回滚」、P13-10 的「滚动切换期间客户端消息零丢失」，回滚预案在 **K8s Helm 层**与**单机脚本层**均通过了真实本地演练。
+
+**未执行部分（外部生产条件阻塞）**：在生产环境（含生产域名、生产 Ingress 控制器、真实内部员工流量与真实数据库）执行正式回滚预案演练未执行，需在 P14-1 生产环境具备后于「内部员工灰度（P14-2）阶段」内安排一次生产演练（演练时用 1 个内部白名单账号验证回滚，不影响外部用户）。
+
+---
+
+## 6. 里程碑 M6 / M7 状态汇总
+
+- **M6（压测和故障演练达标，两种部署形态都验证通过）**：P13 各项压测、重连风暴、六类故障演练、Grafana/告警、Helm 与单机部署包、滚动零丢失演练、8C16G 单机验证均已在本地可执行范围内完成并独立提交。需说明的硬件/拓扑限制：本机 macOS 单宿主 D10 20 万连接受 `kern.maxfiles` 限制（P13-2 实测峰值 114,843），Redis/MySQL 主从切换与 Kafka 多副本切换受本地单节点容器拓扑限制以实例中断替代（P13-5）。K8s Helm Chart 与单机 docker-compose 两种部署形态均已部署验证（P13-8、本次 P14 本地 K8s Helm install/upgrade/rollback 演练）。
+- **M7（灰度上线）**：本地可交付的工程物（生产 values 与配置核对、canary 灰度 Chart 资源、灰度与回滚预案文档、真实本地 K8s 回滚与权重切换演练）已全部完成；**生产部署、内部员工灰度、真实 1%→10%→50%→100% 每级 ≥24h 放量与生产环境回滚演练均需业务方外部生产环境与真实日历时间执行，未在本机伪造通过**。业务方接手执行入口：本文 §2 配置核对清单 → §4.2 阶梯门禁表 → §5 回滚 SOP。
