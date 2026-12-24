@@ -24,6 +24,9 @@ type webhookRole struct {
 	stopped bool
 }
 
+// NewWebhookRole 构造 Webhook 分发角色（P12-3 实现）。
+func NewWebhookRole(deps Deps) (Role, error) { return newWebhookRole(deps) }
+
 func newWebhookRole(deps Deps) (Role, error) {
 	return &webhookRole{deps: deps, fatal: make(chan error, 1), done: make(chan struct{})}, nil
 }
