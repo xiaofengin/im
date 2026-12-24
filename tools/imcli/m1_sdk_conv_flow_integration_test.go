@@ -36,14 +36,12 @@ func TestM1SDK30001GuideCreateAndRetrySameClientMsgID(t *testing.T) {
 		tok, _, err := env.keys.Issue(alice, auth.IssueOptions{Role: auth.RoleUser})
 		return tok, err
 	}))
-	// 等待网关 WS 端口可连接
-	wsHostPort := strings.TrimPrefix(env.wsURL, "ws://")
-	if idx := strings.IndexByte(wsHostPort, '/'); idx >= 0 {
-		wsHostPort = wsHostPort[:idx]
-	}
+	// 等待真实网关 WS 端口可连接（注意弱网下 env.wsURL 指向 Toxiproxy 监听口，
+	// 代理端口先于上游网关监听，探测代理口会导致上游未就绪即握手被重置）
+	gwListen := env.cfg.Gateway.Listen.WS
 	waitDeadline := time.Now().Add(10 * time.Second)
 	for {
-		conn, derr := net.DialTimeout("tcp", wsHostPort, 200*time.Millisecond)
+		conn, derr := net.DialTimeout("tcp", gwListen, 200*time.Millisecond)
 		if derr == nil {
 			_ = conn.Close()
 			break
