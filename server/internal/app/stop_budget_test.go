@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -30,5 +31,31 @@ func TestRunStopBudgetSurvivesNonCooperativeRoleStop(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("角色 Stop 永久阻塞时 Run 应在 StopTimeout 预算内返回，实际耗时 %v", elapsed)
+	}
+}
+
+func TestRunFanoutSupervisedRetriesTransientErrors(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	calls := 0
+	sleeps := 0
+	sleep := func(ctx context.Context, d time.Duration) error {
+		sleeps++
+		if d != 2*time.Second {
+			t.Errorf("退避间隔应为 2s，实际 %v", d)
+		}
+		return nil
+	}
+	run := func(context.Context) error {
+		calls++
+		if calls <= 3 {
+			return errors.New("kafka temporary dial failure")
+		}
+		<-ctx.Done()
+		return nil
+	}
+	runFanoutSupervised(ctx, run, slog.Default(), sleep)
+	if calls != 4 || sleeps != 3 {
+		t.Fatalf("瞬时失败 3 次后应继续运行第 4 次（持续至 ctx 取消），实际 calls=%d sleeps=%d", calls, sleeps)
 	}
 }

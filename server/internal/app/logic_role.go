@@ -419,11 +419,7 @@ func (r *logicRole) Start(ctx context.Context) error {
 	r.worker = worker
 	r.started = true
 
-	go func() {
-		if err := worker.Run(lifeCtx); err != nil {
-			r.reportFatal(fmt.Errorf("logic: fanout worker 退出: %w", err))
-		}
-	}()
+	go runFanoutSupervised(lifeCtx, worker.Run, log.With("role", "logic"), ctxSleep)
 
 	go func() {
 		select {
@@ -445,6 +441,37 @@ func (r *logicRole) Start(ctx context.Context) error {
 }
 
 // Stop 停止 Logic 服务并释放依赖连接。可重复调用。
+// runFanoutSupervised 监督在线投递 worker：Kafka 短暂断连/重平衡失败时退避重启消费循环，
+// 不因单次 Kafka dial/join 失败直接把整个 Logic 进程判为致命退出（对齐 webhook.supervise）。
+func runFanoutSupervised(ctx context.Context, run func(context.Context) error, log *slog.Logger, sleep func(context.Context, time.Duration) error) {
+	if sleep == nil {
+		sleep = ctxSleep
+	}
+	for {
+		err := run(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if log != nil {
+			log.Warn("fanout worker 消费循环异常退出，2s 后重试重连", "err", err)
+		}
+		if err := sleep(ctx, 2*time.Second); err != nil {
+			return
+		}
+	}
+}
+
+func ctxSleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 func (r *logicRole) Stop(ctx context.Context) error {
 	if r.stopped {
 		return nil
