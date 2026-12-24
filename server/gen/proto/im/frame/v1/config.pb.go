@@ -27,6 +27,7 @@ type SDKConfig struct {
 	WsUrls        []string               `protobuf:"bytes,1,rep,name=ws_urls,json=wsUrls,proto3" json:"ws_urls,omitempty"`                    // WebSocket 接入地址列表
 	HeartbeatSec  uint32                 `protobuf:"varint,2,opt,name=heartbeat_sec,json=heartbeatSec,proto3" json:"heartbeat_sec,omitempty"` // 默认心跳间隔，AUTH 响应可覆盖
 	LogLevel      int32                  `protobuf:"varint,3,opt,name=log_level,json=logLevel,proto3" json:"log_level,omitempty"`             // 0=Debug 1=Info 2=Warn 3=Error
+	ApiUrl        string                 `protobuf:"bytes,4,opt,name=api_url,json=apiUrl,proto3" json:"api_url,omitempty"`                    // 文件上传等 REST API 根地址（如 https://im-api.example.com），P12-5 起使用
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -82,15 +83,23 @@ func (x *SDKConfig) GetLogLevel() int32 {
 	return 0
 }
 
+func (x *SDKConfig) GetApiUrl() string {
+	if x != nil {
+		return x.ApiUrl
+	}
+	return ""
+}
+
 var File_im_frame_v1_config_proto protoreflect.FileDescriptor
 
 const file_im_frame_v1_config_proto_rawDesc = "" +
 	"\n" +
-	"\x18im/frame/v1/config.proto\x12\vim.frame.v1\"f\n" +
+	"\x18im/frame/v1/config.proto\x12\vim.frame.v1\"\x7f\n" +
 	"\tSDKConfig\x12\x17\n" +
 	"\aws_urls\x18\x01 \x03(\tR\x06wsUrls\x12#\n" +
 	"\rheartbeat_sec\x18\x02 \x01(\rR\fheartbeatSec\x12\x1b\n" +
-	"\tlog_level\x18\x03 \x01(\x05R\blogLevelB=Z;github.com/xiaofeng/im/server/gen/proto/im/frame/v1;framev1b\x06proto3"
+	"\tlog_level\x18\x03 \x01(\x05R\blogLevel\x12\x17\n" +
+	"\aapi_url\x18\x04 \x01(\tR\x06apiUrlB=Z;github.com/xiaofeng/im/server/gen/proto/im/frame/v1;framev1b\x06proto3"
 
 var (
 	file_im_frame_v1_config_proto_rawDescOnce sync.Once

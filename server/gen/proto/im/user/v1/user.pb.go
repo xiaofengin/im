@@ -444,6 +444,238 @@ func (x *GetUploadUrlResp) GetExpiresAt() int64 {
 	return 0
 }
 
+type UploadFileReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FileName      string                 `protobuf:"bytes,1,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`           // 原始文件名
+	FileSize      uint64                 `protobuf:"varint,2,opt,name=file_size,json=fileSize,proto3" json:"file_size,omitempty"`          // 文件大小（字节），data/file_path 读取时可由实际大小覆盖
+	MimeType      string                 `protobuf:"bytes,3,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`           // MIME 类型，如 image/jpeg
+	MessageType   uint32                 `protobuf:"varint,4,opt,name=message_type,json=messageType,proto3" json:"message_type,omitempty"` // 目标消息类型：1=文本(仅文件) 2=图片 3=语音 4=视频 5=文件
+	Data          []byte                 `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`                                   // 小文件内存字节（与 file_path 二选一）
+	FilePath      string                 `protobuf:"bytes,6,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`           // 本地文件路径（原生层传入，优先于 data 大文件场景）
+	MaxRetries    int32                  `protobuf:"varint,7,opt,name=max_retries,json=maxRetries,proto3" json:"max_retries,omitempty"`    // 单个分片/请求失败自动重试次数，0=不重试，负数使用默认 2 次
+	DurationMs    uint64                 `protobuf:"varint,8,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`    // 语音/视频时长（毫秒），构造语音内容时使用
+	Width         uint32                 `protobuf:"varint,9,opt,name=width,proto3" json:"width,omitempty"`                                // 视频宽度（图片自动从缩略图读取，无需填写）
+	Height        uint32                 `protobuf:"varint,10,opt,name=height,proto3" json:"height,omitempty"`                             // 视频高度（图片自动从缩略图读取，无需填写）
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadFileReq) Reset() {
+	*x = UploadFileReq{}
+	mi := &file_im_user_v1_user_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadFileReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadFileReq) ProtoMessage() {}
+
+func (x *UploadFileReq) ProtoReflect() protoreflect.Message {
+	mi := &file_im_user_v1_user_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadFileReq.ProtoReflect.Descriptor instead.
+func (*UploadFileReq) Descriptor() ([]byte, []int) {
+	return file_im_user_v1_user_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *UploadFileReq) GetFileName() string {
+	if x != nil {
+		return x.FileName
+	}
+	return ""
+}
+
+func (x *UploadFileReq) GetFileSize() uint64 {
+	if x != nil {
+		return x.FileSize
+	}
+	return 0
+}
+
+func (x *UploadFileReq) GetMimeType() string {
+	if x != nil {
+		return x.MimeType
+	}
+	return ""
+}
+
+func (x *UploadFileReq) GetMessageType() uint32 {
+	if x != nil {
+		return x.MessageType
+	}
+	return 0
+}
+
+func (x *UploadFileReq) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *UploadFileReq) GetFilePath() string {
+	if x != nil {
+		return x.FilePath
+	}
+	return ""
+}
+
+func (x *UploadFileReq) GetMaxRetries() int32 {
+	if x != nil {
+		return x.MaxRetries
+	}
+	return 0
+}
+
+func (x *UploadFileReq) GetDurationMs() uint64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+func (x *UploadFileReq) GetWidth() uint32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *UploadFileReq) GetHeight() uint32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+type UploadFileResp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ObjectKey     string                 `protobuf:"bytes,1,opt,name=object_key,json=objectKey,proto3" json:"object_key,omitempty"`           // 对象存储 key
+	Url           string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`                                        // 长期有效的 API 下载地址（自动 302 跳转最新预签名 URL）
+	ThumbUrl      string                 `protobuf:"bytes,3,opt,name=thumb_url,json=thumbUrl,proto3" json:"thumb_url,omitempty"`              // 图片缩略图长期下载地址（非图片为空）
+	Width         uint32                 `protobuf:"varint,4,opt,name=width,proto3" json:"width,omitempty"`                                   // 图片原图宽度
+	Height        uint32                 `protobuf:"varint,5,opt,name=height,proto3" json:"height,omitempty"`                                 // 图片原图高度
+	Size          uint64                 `protobuf:"varint,6,opt,name=size,proto3" json:"size,omitempty"`                                     // 文件大小（字节）
+	Format        string                 `protobuf:"bytes,7,opt,name=format,proto3" json:"format,omitempty"`                                  // 图片格式（jpg/png/gif 等）或文件扩展名
+	ImageContent  []byte                 `protobuf:"bytes,8,opt,name=image_content,json=imageContent,proto3" json:"image_content,omitempty"`  // message_type=2 时生成的 ImageContent protobuf
+	FileContent   []byte                 `protobuf:"bytes,9,opt,name=file_content,json=fileContent,proto3" json:"file_content,omitempty"`     // message_type=5 时生成的 FileContent protobuf
+	VoiceContent  []byte                 `protobuf:"bytes,10,opt,name=voice_content,json=voiceContent,proto3" json:"voice_content,omitempty"` // message_type=3 时生成的 VoiceContent protobuf
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadFileResp) Reset() {
+	*x = UploadFileResp{}
+	mi := &file_im_user_v1_user_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadFileResp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadFileResp) ProtoMessage() {}
+
+func (x *UploadFileResp) ProtoReflect() protoreflect.Message {
+	mi := &file_im_user_v1_user_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadFileResp.ProtoReflect.Descriptor instead.
+func (*UploadFileResp) Descriptor() ([]byte, []int) {
+	return file_im_user_v1_user_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *UploadFileResp) GetObjectKey() string {
+	if x != nil {
+		return x.ObjectKey
+	}
+	return ""
+}
+
+func (x *UploadFileResp) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *UploadFileResp) GetThumbUrl() string {
+	if x != nil {
+		return x.ThumbUrl
+	}
+	return ""
+}
+
+func (x *UploadFileResp) GetWidth() uint32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *UploadFileResp) GetHeight() uint32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+func (x *UploadFileResp) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *UploadFileResp) GetFormat() string {
+	if x != nil {
+		return x.Format
+	}
+	return ""
+}
+
+func (x *UploadFileResp) GetImageContent() []byte {
+	if x != nil {
+		return x.ImageContent
+	}
+	return nil
+}
+
+func (x *UploadFileResp) GetFileContent() []byte {
+	if x != nil {
+		return x.FileContent
+	}
+	return nil
+}
+
+func (x *UploadFileResp) GetVoiceContent() []byte {
+	if x != nil {
+		return x.VoiceContent
+	}
+	return nil
+}
+
 var File_im_user_v1_user_proto protoreflect.FileDescriptor
 
 const file_im_user_v1_user_proto_rawDesc = "" +
@@ -481,7 +713,34 @@ const file_im_user_v1_user_proto_rawDesc = "" +
 	"object_key\x18\x02 \x01(\tR\tobjectKey\x12!\n" +
 	"\fdownload_url\x18\x03 \x01(\tR\vdownloadUrl\x12\x1d\n" +
 	"\n" +
-	"expires_at\x18\x04 \x01(\x03R\texpiresAtB;Z9github.com/xiaofeng/im/server/gen/proto/im/user/v1;userv1b\x06proto3"
+	"expires_at\x18\x04 \x01(\x03R\texpiresAt\"\xaa\x02\n" +
+	"\rUploadFileReq\x12\x1b\n" +
+	"\tfile_name\x18\x01 \x01(\tR\bfileName\x12\x1b\n" +
+	"\tfile_size\x18\x02 \x01(\x04R\bfileSize\x12\x1b\n" +
+	"\tmime_type\x18\x03 \x01(\tR\bmimeType\x12!\n" +
+	"\fmessage_type\x18\x04 \x01(\rR\vmessageType\x12\x12\n" +
+	"\x04data\x18\x05 \x01(\fR\x04data\x12\x1b\n" +
+	"\tfile_path\x18\x06 \x01(\tR\bfilePath\x12\x1f\n" +
+	"\vmax_retries\x18\a \x01(\x05R\n" +
+	"maxRetries\x12\x1f\n" +
+	"\vduration_ms\x18\b \x01(\x04R\n" +
+	"durationMs\x12\x14\n" +
+	"\x05width\x18\t \x01(\rR\x05width\x12\x16\n" +
+	"\x06height\x18\n" +
+	" \x01(\rR\x06height\"\xa5\x02\n" +
+	"\x0eUploadFileResp\x12\x1d\n" +
+	"\n" +
+	"object_key\x18\x01 \x01(\tR\tobjectKey\x12\x10\n" +
+	"\x03url\x18\x02 \x01(\tR\x03url\x12\x1b\n" +
+	"\tthumb_url\x18\x03 \x01(\tR\bthumbUrl\x12\x14\n" +
+	"\x05width\x18\x04 \x01(\rR\x05width\x12\x16\n" +
+	"\x06height\x18\x05 \x01(\rR\x06height\x12\x12\n" +
+	"\x04size\x18\x06 \x01(\x04R\x04size\x12\x16\n" +
+	"\x06format\x18\a \x01(\tR\x06format\x12#\n" +
+	"\rimage_content\x18\b \x01(\fR\fimageContent\x12!\n" +
+	"\ffile_content\x18\t \x01(\fR\vfileContent\x12#\n" +
+	"\rvoice_content\x18\n" +
+	" \x01(\fR\fvoiceContentB;Z9github.com/xiaofeng/im/server/gen/proto/im/user/v1;userv1b\x06proto3"
 
 var (
 	file_im_user_v1_user_proto_rawDescOnce sync.Once
@@ -495,7 +754,7 @@ func file_im_user_v1_user_proto_rawDescGZIP() []byte {
 	return file_im_user_v1_user_proto_rawDescData
 }
 
-var file_im_user_v1_user_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_im_user_v1_user_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_im_user_v1_user_proto_goTypes = []any{
 	(*User)(nil),             // 0: im.user.v1.User
 	(*GetUsersReq)(nil),      // 1: im.user.v1.GetUsersReq
@@ -504,6 +763,8 @@ var file_im_user_v1_user_proto_goTypes = []any{
 	(*SetPushTokenReq)(nil),  // 4: im.user.v1.SetPushTokenReq
 	(*GetUploadUrlReq)(nil),  // 5: im.user.v1.GetUploadUrlReq
 	(*GetUploadUrlResp)(nil), // 6: im.user.v1.GetUploadUrlResp
+	(*UploadFileReq)(nil),    // 7: im.user.v1.UploadFileReq
+	(*UploadFileResp)(nil),   // 8: im.user.v1.UploadFileResp
 }
 var file_im_user_v1_user_proto_depIdxs = []int32{
 	0, // 0: im.user.v1.GetUsersResp.users:type_name -> im.user.v1.User
@@ -525,7 +786,7 @@ func file_im_user_v1_user_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_im_user_v1_user_proto_rawDesc), len(file_im_user_v1_user_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

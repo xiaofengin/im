@@ -63,6 +63,10 @@ type Client struct {
 	heartbeat  *conn.Heartbeat
 	groupPages map[string]*groupPageState
 	cancel     context.CancelFunc
+
+	uploadMu       sync.RWMutex
+	uploadCancels  map[string]context.CancelFunc
+	uploadProgress UploadProgress
 }
 
 // NewClient 解析 configPB 并创建实例，不做网络操作。

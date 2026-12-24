@@ -434,3 +434,18 @@ final resp = await client.sendMessage(req);
 | 发送消息时连接断开（无连接） | 不排队、不落发件箱，立即回调 `OnError(1001, "网络不可用")`，消息标记为发送失败，由 UI 提示用户重试 |
 | 请求已发出但连接中断 | 结果未知：SDK 标为「发送中」，重连后**不自动重发**，由调用方决定是否用同一 `client_msg_id` 重试（服务端幂等，不会重复） |
 | 请求超时（10 秒无响应） | 本地码 1002；可重试的请求自动重试 |
+
+---
+
+## 7. 文件上传与自动附件消息（P12-5）
+
+- `SDKConfig.api_url` 配置 REST API 根地址（如 `https://im-api.example.com`）；`UploadFileWithBaseURL` / `SendMessageWithAttachmentBaseURL` 也可临时覆盖。
+- 鉴权：SDK 复用 `TokenProvider.FetchToken()` 获取**当前用户 JWT**，通过 `Authorization: Bearer <jwt>` 调用 `/api/v1/files/*`。**移动端/桌面端绝不持有业务方 HMAC 密钥**（管理端 API 仍只接受 API Key + HMAC）。
+- `UploadFile(reqPB []byte, cb Callback) string`：参数为 `im.user.v1.UploadFileReq`（支持 `data` 内存字节或 `file_path` 本地路径），返回任务 ID，立即异步执行：
+  - 小于服务端 `multipart_threshold` 走单 PUT 预签名直传；大文件自动走 S3 分片上传（分片大小以服务端 `part_size` 为准）。
+  - 进度：通过 `SetUploadProgress` 注册 `UploadProgress` 接口，`OnUploadProgress(taskID, sent, total)` 回调，字节数单调不减。
+  - 取消：`CancelUpload(taskID)` 取消 context，立即中止在途请求并尽力通知服务端 `AbortMultipart`。
+  - 失败重试：`max_retries` 控制单个分片/请求重试次数（负数默认 2 次）；重试前调用 `/files/parts` 查询 S3 `ListParts`，若分片其实已上传成功则直接复用 ETag 避免重复传输，同时刷新可能过期的预签名 URL。
+  - 完成后返回 `UploadFileResp`：`object_key`、长期有效的 `url`（`/api/v1/files/download?key=...` 302 跳转到最新预签名 GET，不会因预签名 1h 过期导致历史图片失效）、`thumb_url`、原图宽高及按 `message_type` 生成的 `image_content` / `file_content` / `voice_content` protobuf。
+- `SendMessageWithAttachment(reqPB []byte, cb Callback) string`（`im.message.v1.SendWithAttachmentReq`）：先执行上述上传，再用上传结果构造 `ImageContent`/`FileContent`/`VoiceContent`/`VideoContent` 并走同一 `sender.Sender` 串行发送链路（上传阶段也可通过返回的 `client_msg_id` 调 `CancelUpload` 取消；一旦开始发送不再接受取消）。重试同一消息应传相同 `client_msg_id`，服务端幂等不会重复入库。
+- 原生层下载带 `url` 的附件时：请求 `/files/download` 携带 `Authorization: Bearer` 跟随 302 跳转，但跳转到 S3/MinIO 预签名 URL 后必须移除 `Authorization` 头（S3 预签名禁止同时存在 query 签名与 Authorization header）。

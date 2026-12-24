@@ -346,6 +346,23 @@
           }
         }
       }
+    },
+    "/api/v1/files/download": {
+      "get": {
+        "summary": "长期有效的文件下载地址（支持 API Key HMAC 或用户 JWT Bearer 鉴权，302 跳转 15 分钟预签名 GET；客户端跳转后须去掉 Authorization 头）",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "description": "uploads/... 或 thumbs/... 对象 key" }
+          }
+        ],
+        "responses": {
+          "302": { "description": "跳转到最新 S3 预签名下载 URL" },
+          "401": { "description": "未鉴权" }
+        }
+      }
     }
   }
 }

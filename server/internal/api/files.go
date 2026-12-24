@@ -55,6 +55,22 @@ func (h *FileHandler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/files/parts", http.HandlerFunc(h.resumeParts))
 	mux.Handle("POST /api/v1/files/complete", http.HandlerFunc(h.completeUpload))
 	mux.Handle("POST /api/v1/files/abort", http.HandlerFunc(h.abortUpload))
+	mux.Handle("GET /api/v1/files/download", http.HandlerFunc(h.downloadRedirect))
+}
+
+// downloadRedirect 提供不过期的下载地址：校验 key 前缀后 302 跳转到最新的预签名 GET URL。
+func (h *FileHandler) downloadRedirect(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("key")
+	if (!strings.HasPrefix(key, "uploads/") && !strings.HasPrefix(key, "thumbs/")) || strings.Contains(key, "..") {
+		writeAPIError(w, errs.New(commonv1.Code_CODE_INVALID_PARAM, "key 非法"))
+		return
+	}
+	if h.Store == nil {
+		writeAPIError(w, errs.New(commonv1.Code_CODE_INTERNAL_ERROR, "存储未配置"))
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-cache")
+	http.Redirect(w, r, h.Store.PresignGet(key, 15*time.Minute), http.StatusFound)
 }
 
 var extPattern = regexp.MustCompile(`^\.[a-z0-9]{1,8}$`)

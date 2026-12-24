@@ -68,7 +68,11 @@ func (l *keyLimiter) allow(keyID string) bool {
 
 func (l *keyLimiter) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !l.allow(r.Header.Get(HeaderAPIKey)) {
+		keyID := r.Header.Get(HeaderAPIKey)
+		if p, ok := r.Context().Value(principalContextKey{}).(string); ok && p != "" {
+			keyID = p
+		}
+		if !l.allow(keyID) {
 			w.Header().Set("Retry-After", "1")
 			writeAPIError(w, errs.New(commonv1.Code_CODE_RATE_LIMITED, "请求过于频繁"))
 			return

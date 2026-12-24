@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -11,13 +12,22 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
+	"github.com/xiaofeng/im/server/internal/auth"
 	"github.com/xiaofeng/im/server/internal/config"
 	"github.com/xiaofeng/im/server/pkg/errs"
 )
+
+// TokenVerifier 校验用户 JWT（*auth.Keys 满足）。
+type TokenVerifier interface {
+	Verify(tokenString string) (*auth.Claims, error)
+}
+
+type principalContextKey struct{}
 
 const (
 	HeaderAPIKey    = "X-API-Key"
@@ -45,15 +55,17 @@ func (s staticConfig) Get() *config.Config { return s.cfg }
 
 type hmacAuth struct {
 	provider configProvider
+	verifier TokenVerifier
 	now      func() time.Time
 
 	nonceMu sync.Mutex
 	nonces  map[string]time.Time
 }
 
-func newHMACAuth(provider configProvider) *hmacAuth {
+func newHMACAuth(provider configProvider, verifier TokenVerifier) *hmacAuth {
 	return &hmacAuth{
 		provider: provider,
+		verifier: verifier,
 		now:      time.Now,
 		nonces:   make(map[string]time.Time),
 	}
@@ -61,6 +73,27 @@ func newHMACAuth(provider configProvider) *hmacAuth {
 
 func (a *hmacAuth) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 文件上传/下载端点允许终端用户使用自己的 JWT（Bearer），不能接触业务 HMAC 密钥。
+		// 管理端 API 仍只接受业务方 API Key + HMAC。
+		if strings.HasPrefix(r.URL.Path, "/api/v1/files/") && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			if a.verifier == nil {
+				writeAPIError(w, errs.New(commonv1.Code_CODE_UNAUTHENTICATED, "JWT 鉴权未配置"))
+				return
+			}
+			token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			claims, err := a.verifier.Verify(token)
+			if err != nil {
+				e := errs.From(err)
+				if e.Code() == commonv1.Code_CODE_INTERNAL_ERROR {
+					e = errs.New(commonv1.Code_CODE_TOKEN_INVALID, "token 无效")
+				}
+				writeAPIError(w, e)
+				return
+			}
+			ctx := context.WithValue(r.Context(), principalContextKey{}, "jwt:"+claims.UID)
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
 		conf := a.provider.Get().API
 		maxBody := conf.MaxBodyBytes
 		if maxBody <= 0 {

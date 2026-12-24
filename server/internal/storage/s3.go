@@ -116,9 +116,9 @@ func (s *S3) PresignGet(key string, ttl time.Duration) string {
 
 // PartInfo 是分片信息。
 type PartInfo struct {
-	PartNumber int
-	ETag       string
-	Size       int64
+	PartNumber int    `json:"part_number"`
+	ETag       string `json:"etag"`
+	Size       int64  `json:"size"`
 }
 
 // CreateMultipart 初始化 S3 分片上传，返回 S3 uploadId。

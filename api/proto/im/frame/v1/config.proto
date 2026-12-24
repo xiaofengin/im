@@ -9,4 +9,5 @@ message SDKConfig {
   repeated string ws_urls = 1;   // WebSocket 接入地址列表
   uint32 heartbeat_sec = 2;      // 默认心跳间隔，AUTH 响应可覆盖
   int32 log_level = 3;           // 0=Debug 1=Info 2=Warn 3=Error
+  string api_url = 4;            // 文件上传等 REST API 根地址（如 https://im-api.example.com），P12-5 起使用
 }

@@ -138,9 +138,14 @@ func (r *apiRole) Start(ctx context.Context) error {
 
 	mgmt := &api.ManagementHandler{DB: sqlcgen.New(db), Keys: r.deps.Auth, Logic: lc}
 	files := &api.FileHandler{Store: s3Client, Config: provider, Logger: log}
+	var verifier api.TokenVerifier
+	if r.deps.Auth != nil {
+		verifier = r.deps.Auth
+	}
 	srv, err := api.NewServer(api.ServerOptions{
-		Config: provider,
-		Logic:  lc,
+		Config:        provider,
+		Logic:         lc,
+		TokenVerifier: verifier,
 		ExtraRoutes: func(mux *http.ServeMux) {
 			mgmt.Register(mux)
 			files.Register(mux)

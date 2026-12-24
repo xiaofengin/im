@@ -12,11 +12,12 @@ var openAPIJSON []byte
 
 // ServerOptions 组装 REST API 骨架。
 type ServerOptions struct {
-	Config      configProvider
-	Logic       LogicCaller
-	Single      ConversationCreator
-	Group       GroupCreator
-	ExtraRoutes func(mux *http.ServeMux)
+	Config        configProvider
+	Logic         LogicCaller
+	Single        ConversationCreator
+	Group         GroupCreator
+	TokenVerifier TokenVerifier
+	ExtraRoutes   func(mux *http.ServeMux)
 }
 
 // Server 是 REST API 路由器与中间件容器。
@@ -59,7 +60,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	}
 
 	// 公开端点不需要 HMAC；/api/ 下全部走鉴权 + 限流 + 超时链。
-	authHandler := newHMACAuth(provider).wrap(newKeyLimiter(provider).wrap(
+	authHandler := newHMACAuth(provider, opts.TokenVerifier).wrap(newKeyLimiter(provider).wrap(
 		timeoutMiddleware(provider, s.mux)))
 	s.handler = recoveryMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

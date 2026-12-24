@@ -216,6 +216,130 @@ func (x *SendMsgResp) GetClientMsgId() string {
 	return ""
 }
 
+type SendWithAttachmentReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Cid           string                 `protobuf:"bytes,1,opt,name=cid,proto3" json:"cid,omitempty"`                                       // 目标会话 cid（须已创建）
+	MessageType   uint32                 `protobuf:"varint,2,opt,name=message_type,json=messageType,proto3" json:"message_type,omitempty"`   // 消息类型：2=图片 3=语音 4=视频 5=文件
+	FilePath      string                 `protobuf:"bytes,3,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`             // 本地文件路径（与 data 二选一）
+	Data          []byte                 `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`                                     // 文件内存字节（小附件场景）
+	FileName      string                 `protobuf:"bytes,5,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`             // 文件名（file_path 为空时必填）
+	MimeType      string                 `protobuf:"bytes,6,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`             // MIME 类型
+	DurationMs    uint64                 `protobuf:"varint,7,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`      // 语音/视频时长（毫秒）
+	Width         uint32                 `protobuf:"varint,8,opt,name=width,proto3" json:"width,omitempty"`                                  // 视频宽度（图片自动获取）
+	Height        uint32                 `protobuf:"varint,9,opt,name=height,proto3" json:"height,omitempty"`                                // 视频高度（图片自动获取）
+	ClientMsgId   string                 `protobuf:"bytes,10,opt,name=client_msg_id,json=clientMsgId,proto3" json:"client_msg_id,omitempty"` // 可选：指定幂等 ID；重试同一消息应传同一 client_msg_id
+	MaxRetries    int32                  `protobuf:"varint,11,opt,name=max_retries,json=maxRetries,proto3" json:"max_retries,omitempty"`     // 上传失败重试次数，0=不重试，负数=默认 2 次
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendWithAttachmentReq) Reset() {
+	*x = SendWithAttachmentReq{}
+	mi := &file_im_message_v1_ops_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendWithAttachmentReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendWithAttachmentReq) ProtoMessage() {}
+
+func (x *SendWithAttachmentReq) ProtoReflect() protoreflect.Message {
+	mi := &file_im_message_v1_ops_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendWithAttachmentReq.ProtoReflect.Descriptor instead.
+func (*SendWithAttachmentReq) Descriptor() ([]byte, []int) {
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SendWithAttachmentReq) GetCid() string {
+	if x != nil {
+		return x.Cid
+	}
+	return ""
+}
+
+func (x *SendWithAttachmentReq) GetMessageType() uint32 {
+	if x != nil {
+		return x.MessageType
+	}
+	return 0
+}
+
+func (x *SendWithAttachmentReq) GetFilePath() string {
+	if x != nil {
+		return x.FilePath
+	}
+	return ""
+}
+
+func (x *SendWithAttachmentReq) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *SendWithAttachmentReq) GetFileName() string {
+	if x != nil {
+		return x.FileName
+	}
+	return ""
+}
+
+func (x *SendWithAttachmentReq) GetMimeType() string {
+	if x != nil {
+		return x.MimeType
+	}
+	return ""
+}
+
+func (x *SendWithAttachmentReq) GetDurationMs() uint64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+func (x *SendWithAttachmentReq) GetWidth() uint32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *SendWithAttachmentReq) GetHeight() uint32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+func (x *SendWithAttachmentReq) GetClientMsgId() string {
+	if x != nil {
+		return x.ClientMsgId
+	}
+	return ""
+}
+
+func (x *SendWithAttachmentReq) GetMaxRetries() int32 {
+	if x != nil {
+		return x.MaxRetries
+	}
+	return 0
+}
+
 // 只能编辑自己发的消息，且在编辑时限内；产生事件 message.edited。
 type EditMsgReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -228,7 +352,7 @@ type EditMsgReq struct {
 
 func (x *EditMsgReq) Reset() {
 	*x = EditMsgReq{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[2]
+	mi := &file_im_message_v1_ops_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -240,7 +364,7 @@ func (x *EditMsgReq) String() string {
 func (*EditMsgReq) ProtoMessage() {}
 
 func (x *EditMsgReq) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[2]
+	mi := &file_im_message_v1_ops_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -253,7 +377,7 @@ func (x *EditMsgReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditMsgReq.ProtoReflect.Descriptor instead.
 func (*EditMsgReq) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{2}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *EditMsgReq) GetCid() string {
@@ -289,7 +413,7 @@ type EditMsgResp struct {
 
 func (x *EditMsgResp) Reset() {
 	*x = EditMsgResp{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[3]
+	mi := &file_im_message_v1_ops_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -301,7 +425,7 @@ func (x *EditMsgResp) String() string {
 func (*EditMsgResp) ProtoMessage() {}
 
 func (x *EditMsgResp) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[3]
+	mi := &file_im_message_v1_ops_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -314,7 +438,7 @@ func (x *EditMsgResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditMsgResp.ProtoReflect.Descriptor instead.
 func (*EditMsgResp) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{3}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *EditMsgResp) GetCid() string {
@@ -356,7 +480,7 @@ type RecallMsgReq struct {
 
 func (x *RecallMsgReq) Reset() {
 	*x = RecallMsgReq{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[4]
+	mi := &file_im_message_v1_ops_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -368,7 +492,7 @@ func (x *RecallMsgReq) String() string {
 func (*RecallMsgReq) ProtoMessage() {}
 
 func (x *RecallMsgReq) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[4]
+	mi := &file_im_message_v1_ops_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -381,7 +505,7 @@ func (x *RecallMsgReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecallMsgReq.ProtoReflect.Descriptor instead.
 func (*RecallMsgReq) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{4}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *RecallMsgReq) GetCid() string {
@@ -408,7 +532,7 @@ type RecallMsgResp struct {
 
 func (x *RecallMsgResp) Reset() {
 	*x = RecallMsgResp{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[5]
+	mi := &file_im_message_v1_ops_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -420,7 +544,7 @@ func (x *RecallMsgResp) String() string {
 func (*RecallMsgResp) ProtoMessage() {}
 
 func (x *RecallMsgResp) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[5]
+	mi := &file_im_message_v1_ops_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -433,7 +557,7 @@ func (x *RecallMsgResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecallMsgResp.ProtoReflect.Descriptor instead.
 func (*RecallMsgResp) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{5}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *RecallMsgResp) GetCid() string {
@@ -461,7 +585,7 @@ type DeleteMsgReq struct {
 
 func (x *DeleteMsgReq) Reset() {
 	*x = DeleteMsgReq{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[6]
+	mi := &file_im_message_v1_ops_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -473,7 +597,7 @@ func (x *DeleteMsgReq) String() string {
 func (*DeleteMsgReq) ProtoMessage() {}
 
 func (x *DeleteMsgReq) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[6]
+	mi := &file_im_message_v1_ops_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -486,7 +610,7 @@ func (x *DeleteMsgReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMsgReq.ProtoReflect.Descriptor instead.
 func (*DeleteMsgReq) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{6}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *DeleteMsgReq) GetCid() string {
@@ -520,7 +644,7 @@ type DeleteMsgResp struct {
 
 func (x *DeleteMsgResp) Reset() {
 	*x = DeleteMsgResp{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[7]
+	mi := &file_im_message_v1_ops_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -532,7 +656,7 @@ func (x *DeleteMsgResp) String() string {
 func (*DeleteMsgResp) ProtoMessage() {}
 
 func (x *DeleteMsgResp) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[7]
+	mi := &file_im_message_v1_ops_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -545,7 +669,7 @@ func (x *DeleteMsgResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMsgResp.ProtoReflect.Descriptor instead.
 func (*DeleteMsgResp) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{7}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *DeleteMsgResp) GetCid() string {
@@ -572,7 +696,7 @@ type ClearHistoryReq struct {
 
 func (x *ClearHistoryReq) Reset() {
 	*x = ClearHistoryReq{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[8]
+	mi := &file_im_message_v1_ops_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -584,7 +708,7 @@ func (x *ClearHistoryReq) String() string {
 func (*ClearHistoryReq) ProtoMessage() {}
 
 func (x *ClearHistoryReq) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[8]
+	mi := &file_im_message_v1_ops_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -597,7 +721,7 @@ func (x *ClearHistoryReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClearHistoryReq.ProtoReflect.Descriptor instead.
 func (*ClearHistoryReq) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{8}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ClearHistoryReq) GetCid() string {
@@ -617,7 +741,7 @@ type ClearHistoryResp struct {
 
 func (x *ClearHistoryResp) Reset() {
 	*x = ClearHistoryResp{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[9]
+	mi := &file_im_message_v1_ops_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -629,7 +753,7 @@ func (x *ClearHistoryResp) String() string {
 func (*ClearHistoryResp) ProtoMessage() {}
 
 func (x *ClearHistoryResp) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[9]
+	mi := &file_im_message_v1_ops_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -642,7 +766,7 @@ func (x *ClearHistoryResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClearHistoryResp.ProtoReflect.Descriptor instead.
 func (*ClearHistoryResp) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{9}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ClearHistoryResp) GetCid() string {
@@ -670,7 +794,7 @@ type MarkReadReq struct {
 
 func (x *MarkReadReq) Reset() {
 	*x = MarkReadReq{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[10]
+	mi := &file_im_message_v1_ops_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -682,7 +806,7 @@ func (x *MarkReadReq) String() string {
 func (*MarkReadReq) ProtoMessage() {}
 
 func (x *MarkReadReq) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[10]
+	mi := &file_im_message_v1_ops_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -695,7 +819,7 @@ func (x *MarkReadReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkReadReq.ProtoReflect.Descriptor instead.
 func (*MarkReadReq) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{10}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *MarkReadReq) GetCid() string {
@@ -722,7 +846,7 @@ type MarkReadResp struct {
 
 func (x *MarkReadResp) Reset() {
 	*x = MarkReadResp{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[11]
+	mi := &file_im_message_v1_ops_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -734,7 +858,7 @@ func (x *MarkReadResp) String() string {
 func (*MarkReadResp) ProtoMessage() {}
 
 func (x *MarkReadResp) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[11]
+	mi := &file_im_message_v1_ops_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -747,7 +871,7 @@ func (x *MarkReadResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkReadResp.ProtoReflect.Descriptor instead.
 func (*MarkReadResp) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{11}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *MarkReadResp) GetCid() string {
@@ -775,7 +899,7 @@ type GetReadReceiptReq struct {
 
 func (x *GetReadReceiptReq) Reset() {
 	*x = GetReadReceiptReq{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[12]
+	mi := &file_im_message_v1_ops_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -787,7 +911,7 @@ func (x *GetReadReceiptReq) String() string {
 func (*GetReadReceiptReq) ProtoMessage() {}
 
 func (x *GetReadReceiptReq) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[12]
+	mi := &file_im_message_v1_ops_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -800,7 +924,7 @@ func (x *GetReadReceiptReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetReadReceiptReq.ProtoReflect.Descriptor instead.
 func (*GetReadReceiptReq) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{12}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetReadReceiptReq) GetCid() string {
@@ -828,7 +952,7 @@ type GetReadReceiptResp struct {
 
 func (x *GetReadReceiptResp) Reset() {
 	*x = GetReadReceiptResp{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[13]
+	mi := &file_im_message_v1_ops_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -840,7 +964,7 @@ func (x *GetReadReceiptResp) String() string {
 func (*GetReadReceiptResp) ProtoMessage() {}
 
 func (x *GetReadReceiptResp) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[13]
+	mi := &file_im_message_v1_ops_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -853,7 +977,7 @@ func (x *GetReadReceiptResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetReadReceiptResp.ProtoReflect.Descriptor instead.
 func (*GetReadReceiptResp) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{13}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetReadReceiptResp) GetReadCount() uint32 {
@@ -893,7 +1017,7 @@ type SearchLocalReq struct {
 
 func (x *SearchLocalReq) Reset() {
 	*x = SearchLocalReq{}
-	mi := &file_im_message_v1_ops_proto_msgTypes[14]
+	mi := &file_im_message_v1_ops_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -905,7 +1029,7 @@ func (x *SearchLocalReq) String() string {
 func (*SearchLocalReq) ProtoMessage() {}
 
 func (x *SearchLocalReq) ProtoReflect() protoreflect.Message {
-	mi := &file_im_message_v1_ops_proto_msgTypes[14]
+	mi := &file_im_message_v1_ops_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -918,7 +1042,7 @@ func (x *SearchLocalReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchLocalReq.ProtoReflect.Descriptor instead.
 func (*SearchLocalReq) Descriptor() ([]byte, []int) {
-	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{14}
+	return file_im_message_v1_ops_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SearchLocalReq) GetKeyword() string {
@@ -987,7 +1111,22 @@ const file_im_message_v1_ops_proto_rawDesc = "" +
 	"\x06msg_id\x18\x03 \x01(\x04R\x05msgId\x12\x1d\n" +
 	"\n" +
 	"created_at\x18\x04 \x01(\x03R\tcreatedAt\x12\"\n" +
-	"\rclient_msg_id\x18\x05 \x01(\tR\vclientMsgId\"J\n" +
+	"\rclient_msg_id\x18\x05 \x01(\tR\vclientMsgId\"\xcb\x02\n" +
+	"\x15SendWithAttachmentReq\x12\x10\n" +
+	"\x03cid\x18\x01 \x01(\tR\x03cid\x12!\n" +
+	"\fmessage_type\x18\x02 \x01(\rR\vmessageType\x12\x1b\n" +
+	"\tfile_path\x18\x03 \x01(\tR\bfilePath\x12\x12\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\x12\x1b\n" +
+	"\tfile_name\x18\x05 \x01(\tR\bfileName\x12\x1b\n" +
+	"\tmime_type\x18\x06 \x01(\tR\bmimeType\x12\x1f\n" +
+	"\vduration_ms\x18\a \x01(\x04R\n" +
+	"durationMs\x12\x14\n" +
+	"\x05width\x18\b \x01(\rR\x05width\x12\x16\n" +
+	"\x06height\x18\t \x01(\rR\x06height\x12\"\n" +
+	"\rclient_msg_id\x18\n" +
+	" \x01(\tR\vclientMsgId\x12\x1f\n" +
+	"\vmax_retries\x18\v \x01(\x05R\n" +
+	"maxRetries\"J\n" +
 	"\n" +
 	"EditMsgReq\x12\x10\n" +
 	"\x03cid\x18\x01 \x01(\tR\x03cid\x12\x10\n" +
@@ -1057,30 +1196,31 @@ func file_im_message_v1_ops_proto_rawDescGZIP() []byte {
 }
 
 var file_im_message_v1_ops_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_im_message_v1_ops_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_im_message_v1_ops_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_im_message_v1_ops_proto_goTypes = []any{
-	(DeleteScope)(0),           // 0: im.message.v1.DeleteScope
-	(*SendMsgReq)(nil),         // 1: im.message.v1.SendMsgReq
-	(*SendMsgResp)(nil),        // 2: im.message.v1.SendMsgResp
-	(*EditMsgReq)(nil),         // 3: im.message.v1.EditMsgReq
-	(*EditMsgResp)(nil),        // 4: im.message.v1.EditMsgResp
-	(*RecallMsgReq)(nil),       // 5: im.message.v1.RecallMsgReq
-	(*RecallMsgResp)(nil),      // 6: im.message.v1.RecallMsgResp
-	(*DeleteMsgReq)(nil),       // 7: im.message.v1.DeleteMsgReq
-	(*DeleteMsgResp)(nil),      // 8: im.message.v1.DeleteMsgResp
-	(*ClearHistoryReq)(nil),    // 9: im.message.v1.ClearHistoryReq
-	(*ClearHistoryResp)(nil),   // 10: im.message.v1.ClearHistoryResp
-	(*MarkReadReq)(nil),        // 11: im.message.v1.MarkReadReq
-	(*MarkReadResp)(nil),       // 12: im.message.v1.MarkReadResp
-	(*GetReadReceiptReq)(nil),  // 13: im.message.v1.GetReadReceiptReq
-	(*GetReadReceiptResp)(nil), // 14: im.message.v1.GetReadReceiptResp
-	(*SearchLocalReq)(nil),     // 15: im.message.v1.SearchLocalReq
-	(MsgType)(0),               // 16: im.message.v1.MsgType
+	(DeleteScope)(0),              // 0: im.message.v1.DeleteScope
+	(*SendMsgReq)(nil),            // 1: im.message.v1.SendMsgReq
+	(*SendMsgResp)(nil),           // 2: im.message.v1.SendMsgResp
+	(*SendWithAttachmentReq)(nil), // 3: im.message.v1.SendWithAttachmentReq
+	(*EditMsgReq)(nil),            // 4: im.message.v1.EditMsgReq
+	(*EditMsgResp)(nil),           // 5: im.message.v1.EditMsgResp
+	(*RecallMsgReq)(nil),          // 6: im.message.v1.RecallMsgReq
+	(*RecallMsgResp)(nil),         // 7: im.message.v1.RecallMsgResp
+	(*DeleteMsgReq)(nil),          // 8: im.message.v1.DeleteMsgReq
+	(*DeleteMsgResp)(nil),         // 9: im.message.v1.DeleteMsgResp
+	(*ClearHistoryReq)(nil),       // 10: im.message.v1.ClearHistoryReq
+	(*ClearHistoryResp)(nil),      // 11: im.message.v1.ClearHistoryResp
+	(*MarkReadReq)(nil),           // 12: im.message.v1.MarkReadReq
+	(*MarkReadResp)(nil),          // 13: im.message.v1.MarkReadResp
+	(*GetReadReceiptReq)(nil),     // 14: im.message.v1.GetReadReceiptReq
+	(*GetReadReceiptResp)(nil),    // 15: im.message.v1.GetReadReceiptResp
+	(*SearchLocalReq)(nil),        // 16: im.message.v1.SearchLocalReq
+	(MsgType)(0),                  // 17: im.message.v1.MsgType
 }
 var file_im_message_v1_ops_proto_depIdxs = []int32{
-	16, // 0: im.message.v1.SendMsgReq.type:type_name -> im.message.v1.MsgType
+	17, // 0: im.message.v1.SendMsgReq.type:type_name -> im.message.v1.MsgType
 	0,  // 1: im.message.v1.DeleteMsgReq.scope:type_name -> im.message.v1.DeleteScope
-	16, // 2: im.message.v1.SearchLocalReq.msg_type:type_name -> im.message.v1.MsgType
+	17, // 2: im.message.v1.SearchLocalReq.msg_type:type_name -> im.message.v1.MsgType
 	3,  // [3:3] is the sub-list for method output_type
 	3,  // [3:3] is the sub-list for method input_type
 	3,  // [3:3] is the sub-list for extension type_name
@@ -1100,7 +1240,7 @@ func file_im_message_v1_ops_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_im_message_v1_ops_proto_rawDesc), len(file_im_message_v1_ops_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   15,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

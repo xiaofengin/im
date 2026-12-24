@@ -56,3 +56,31 @@ message GetUploadUrlResp {
   string download_url = 3;  // 下载地址
   int64 expires_at = 4;
 }
+
+// ========== 文件上传（SDK 本地接口，经 REST /api/v1/files/* 直传对象存储，P12-5） ==========
+
+message UploadFileReq {
+  string file_name = 1;     // 原始文件名
+  uint64 file_size = 2;     // 文件大小（字节），data/file_path 读取时可由实际大小覆盖
+  string mime_type = 3;     // MIME 类型，如 image/jpeg
+  uint32 message_type = 4;  // 目标消息类型：1=文本(仅文件) 2=图片 3=语音 4=视频 5=文件
+  bytes data = 5;           // 小文件内存字节（与 file_path 二选一）
+  string file_path = 6;     // 本地文件路径（原生层传入，优先于 data 大文件场景）
+  int32 max_retries = 7;    // 单个分片/请求失败自动重试次数，0=不重试，负数使用默认 2 次
+  uint64 duration_ms = 8;   // 语音/视频时长（毫秒），构造语音内容时使用
+  uint32 width = 9;         // 视频宽度（图片自动从缩略图读取，无需填写）
+  uint32 height = 10;       // 视频高度（图片自动从缩略图读取，无需填写）
+}
+
+message UploadFileResp {
+  string object_key = 1;    // 对象存储 key
+  string url = 2;           // 长期有效的 API 下载地址（自动 302 跳转最新预签名 URL）
+  string thumb_url = 3;     // 图片缩略图长期下载地址（非图片为空）
+  uint32 width = 4;         // 图片原图宽度
+  uint32 height = 5;        // 图片原图高度
+  uint64 size = 6;          // 文件大小（字节）
+  string format = 7;        // 图片格式（jpg/png/gif 等）或文件扩展名
+  bytes image_content = 8;  // message_type=2 时生成的 ImageContent protobuf
+  bytes file_content = 9;   // message_type=5 时生成的 FileContent protobuf
+  bytes voice_content = 10; // message_type=3 时生成的 VoiceContent protobuf
+}
