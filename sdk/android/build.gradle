@@ -21,3 +21,8 @@ allprojects {
         mavenCentral()
     }
 }
+
+allprojects {
+    group = 'com.xiaofeng.im'
+    version = '0.1.0'
+}
