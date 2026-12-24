@@ -18,7 +18,6 @@ import (
 	"github.com/xiaofeng/im/sdk/core/sender"
 	"github.com/xiaofeng/im/sdk/core/store"
 	"github.com/xiaofeng/im/sdk/core/syncer"
-	"github.com/xiaofeng/im/sdk/core/transport"
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	eventv1 "github.com/xiaofeng/im/server/gen/proto/im/event/v1"
 	framev1 "github.com/xiaofeng/im/server/gen/proto/im/frame/v1"
@@ -64,6 +63,13 @@ type Client struct {
 	groupPages map[string]*groupPageState
 	cancel     context.CancelFunc
 
+	lifeCtx          context.Context
+	lifeCancel       context.CancelFunc
+	activeUID        string
+	networkUp        bool
+	reconnectRunning bool
+	reconnectGen     uint64
+
 	uploadMu       sync.RWMutex
 	uploadCancels  map[string]context.CancelFunc
 	uploadProgress UploadProgress
@@ -86,7 +92,7 @@ func NewClient(configPB []byte, dataDir string) (*Client, error) {
 		cfg.HeartbeatSec = 30
 	}
 	return &Client{cfg: &cfg, dataDir: dataDir, state: conn.StateIdle, platform: commonv1.Platform_PLATFORM_IOS,
-		groupPages: make(map[string]*groupPageState)}, nil
+		networkUp: true, groupPages: make(map[string]*groupPageState)}, nil
 }
 
 // SetListener 设置连接状态和事件监听器。
@@ -146,119 +152,61 @@ func (c *Client) login(uid string, cb Callback) {
 		fail(cb, sender.CodeAuth, errors.New("api: token 为空"))
 		return
 	}
+	c.mu.Lock()
+	hasSession := c.store != nil || c.lifeCancel != nil || c.conn != nil
+	c.mu.Unlock()
+	if hasSession {
+		c.cleanup(false)
+	}
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	c.mu.Lock()
+	c.lifeCtx, c.lifeCancel, c.activeUID = lifeCtx, lifeCancel, uid
+	c.networkUp = true
+	c.reconnectGen++
+	c.reconnectRunning = false
+	c.mu.Unlock()
+
 	c.transition(conn.StateConnecting, 0)
-	st, err := store.Open(context.Background(), c.dataDir, uid)
+	bundle, err := c.connectAndRecover(lifeCtx, uid, token)
 	if err != nil {
-		fail(cb, sender.CodeDatabase, err)
-		return
-	}
-	dialer, err := transport.NewDialer(transport.Config{})
-	if err != nil {
-		_ = st.Close()
+		c.cleanup(false)
 		fail(cb, sender.CodeNetworkUnavailable, err)
-		return
-	}
-	c.mu.RLock()
-	httpDNS := c.httpDNS
-	c.mu.RUnlock()
-	var endpointSource *conn.EndpointSource
-	if httpDNS != nil {
-		endpointSource, err = conn.NewEndpointSource(conn.EndpointOptions{Resolver: &httpDNSBridge{resolver: httpDNS}})
-		if err != nil {
-			_ = st.Close()
-			fail(cb, sender.CodeNetworkUnavailable, err)
-			return
-		}
-	}
-	racer, err := conn.NewWebSocketRacer(dialer, endpointSource)
-	if err != nil {
-		_ = st.Close()
-		fail(cb, sender.CodeNetworkUnavailable, err)
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	result, err := racer.Dial(ctx, c.cfg.WsUrls)
-	if err != nil {
-		_ = st.Close()
-		fail(cb, sender.CodeNetworkUnavailable, err)
-		return
-	}
-	pc, err := protocol.NewConn(result.Conn, protocol.Options{RequestTimeout: dialer.AuthTimeout()})
-	if err != nil {
-		_ = st.Close()
-		fail(cb, sender.CodeNetworkUnavailable, err)
-		return
-	}
-	deviceID, err := deviceID(st)
-	if err != nil {
-		_ = st.Close()
-		_ = pc.CloseNow()
-		fail(cb, sender.CodeDatabase, err)
-		return
-	}
-	applier, err := event.NewStoreApplier(st, uid)
-	if err != nil {
-		_ = st.Close()
-		_ = pc.CloseNow()
-		fail(cb, sender.CodeDatabase, err)
-		return
-	}
-	syncService, err := syncer.New(pc, st, applier, syncer.Options{})
-	if err != nil {
-		_ = st.Close()
-		_ = pc.CloseNow()
-		fail(cb, sender.CodeDatabase, err)
 		return
 	}
 	c.mu.Lock()
-	c.store = st
-	c.conn = pc
-	c.sync = syncService
-	c.sender = mustSender(pc, st, uid)
-	c.business, err = coreclient.NewClient(pc, st, c.sender, syncService)
-	if err != nil {
+	if c.lifeCtx != lifeCtx {
 		c.mu.Unlock()
-		_ = st.Close()
-		_ = pc.CloseNow()
-		fail(cb, sender.CodeDatabase, err)
+		bundle.close()
+		fail(cb, sender.CodeNetworkUnavailable, errors.New("api: 登录已被取消"))
 		return
 	}
+	c.store = bundle.st
+	c.conn = bundle.pc
+	c.sync = bundle.sync
+	c.sender = bundle.sender
+	c.business = bundle.biz
 	c.mu.Unlock()
-	recovery, err := coreclient.NewRecoverer(pc, syncService, coreclient.RecoveryOptions{
-		OnTransition: func(tr conn.Transition) { c.transition(tr.To, 0) },
-		OnRecovered: func() {
-			c.onEvent("connection.recovered", nil)
-			c.startHeartbeat(pc)
-			c.startEventLoop(pc, applier)
-		},
-	})
-	if err != nil {
-		c.cleanup(false)
-		fail(cb, sender.CodeDatabase, err)
-		return
-	}
-	resp, err := recovery.Recover(ctx, coreclient.AuthParams{
-		Token: token, DeviceID: deviceID, Platform: c.platform,
-		DeviceName: c.deviceName, AppVersion: c.appVersion, SDKVersion: c.sdkVersion,
-	})
-	if err != nil {
-		c.cleanup(false)
-		fail(cb, sender.CodeNetworkUnavailable, err)
-		return
-	}
-	success(cb, resp)
+
+	c.transition(conn.StateConnected, 0)
+	c.startHeartbeat(bundle.pc)
+	c.onEvent("connection.recovered", nil)
+	c.startEventLoop(bundle.pc, bundle.applier)
+	success(cb, bundle.authResp)
 }
 
 func (c *Client) startHeartbeat(pc *protocol.Conn) {
 	heartbeat, err := conn.NewHeartbeat(pc, conn.HeartbeatOptions{
 		Interval:  time.Duration(c.cfg.HeartbeatSec) * time.Second,
-		OnFailure: func(error) { c.transition(conn.StateReconnecting, 1001) },
+		OnFailure: func(err error) { c.scheduleReconnect(pc, err) },
 	})
 	if err != nil {
 		return
 	}
 	c.mu.Lock()
+	if c.conn != pc {
+		c.mu.Unlock()
+		return
+	}
 	c.heartbeat = heartbeat
 	c.mu.Unlock()
 	heartbeat.Start()
@@ -271,6 +219,11 @@ func (c *Client) startEventLoop(pc *protocol.Conn, applier *event.StoreApplier) 
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	c.mu.Lock()
+	if c.conn != pc {
+		c.mu.Unlock()
+		cancel()
+		return
+	}
 	c.cancel = cancel
 	c.mu.Unlock()
 	go func() {
@@ -280,6 +233,9 @@ func (c *Client) startEventLoop(pc *protocol.Conn, applier *event.StoreApplier) 
 				return
 			case frame, ok := <-pc.Events():
 				if !ok {
+					if ctx.Err() == nil {
+						c.scheduleReconnect(pc, pc.Err())
+					}
 					return
 				}
 				if frame.Cmd == uint32(framev1.Cmd_CMD_EVENT_PUSH) {
@@ -307,9 +263,16 @@ func (c *Client) cleanup(destroy bool) {
 	pc := c.conn
 	st := c.store
 	cancel := c.cancel
+	lifeCancel := c.lifeCancel
 	c.heartbeat, c.conn, c.store, c.cancel = nil, nil, nil, nil
 	c.business, c.sync, c.sender = nil, nil, nil
+	c.lifeCtx, c.lifeCancel, c.activeUID = nil, nil, ""
+	c.reconnectGen++
+	c.reconnectRunning = false
 	c.mu.Unlock()
+	if lifeCancel != nil {
+		lifeCancel()
+	}
 	if heartbeat != nil {
 		_ = heartbeat.Stop()
 	}
@@ -347,11 +310,19 @@ func (c *Client) SetNetworkState(available bool, networkType int) {
 	if c == nil {
 		return
 	}
-	c.mu.RLock()
+	c.mu.Lock()
+	c.networkUp = available
 	heartbeat := c.heartbeat
-	c.mu.RUnlock()
+	active := c.lifeCtx != nil && !c.state.IsTerminal()
+	c.mu.Unlock()
 	if heartbeat != nil {
 		heartbeat.SetNetworkState(available, fmt.Sprintf("%d", networkType))
+		if available {
+			heartbeat.Probe()
+		}
+	}
+	if !available && active {
+		c.transition(conn.StateWaitingNetwork, 0)
 	}
 }
 
@@ -377,11 +348,6 @@ func (c *Client) onEvent(eventType string, ev *eventv1.Event) {
 		payload, _ = proto.Marshal(ev)
 	}
 	listener.OnEvent(eventType, payload)
-}
-
-func mustSender(pc *protocol.Conn, st *store.Store, uid string) *sender.Sender {
-	snd, _ := sender.New(pc, st, uid)
-	return snd
 }
 
 func deviceID(st *store.Store) (string, error) {

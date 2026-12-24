@@ -4,6 +4,10 @@ import SwiftUI
 struct IMExampleApp: App {
     @StateObject private var model = AppViewModel()
 
+    init() {
+        DeviceSelfTest.startIfRequested()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
