@@ -303,13 +303,41 @@ type SnowflakeConfig struct {
 
 // RetentionConfig 是数据保留策略。
 type RetentionConfig struct {
+	// DefaultRule 是未单独配置类型的全局默认保留规则（默认 365 天）。
+	DefaultRule    RetentionRule `json:"default_rule"`
 	Single         RetentionRule `json:"single"`
 	Group          RetentionRule `json:"group"`
 	System         RetentionRule `json:"system"`
 	UserEventsDays int           `json:"user_events_days"`
-	RunAt          string        `json:"run_at"` // HH:MM
+	AttachmentDays int           `json:"attachment_days"` // 对象存储附件生命周期天数（0 = 跟随 DefaultRule.Days）
+	RunAt          string        `json:"run_at"`          // HH:MM
 	BatchSize      int           `json:"batch_size"`
 	BatchPause     Duration      `json:"batch_pause"`
+}
+
+// RuleForType 返回指定会话类型（channel.proto ConvType：1 单聊、2 群聊、4 系统，其余取全局默认）的保留规则。
+func (r RetentionConfig) RuleForType(convType int8) RetentionRule {
+	switch convType {
+	case 1:
+		return r.Single
+	case 2:
+		return r.Group
+	case 4:
+		return r.System
+	default:
+		return r.DefaultRule
+	}
+}
+
+// EffectiveAttachmentDays 返回对象存储附件生命周期天数（与保留策略一致）。
+func (r RetentionConfig) EffectiveAttachmentDays() int {
+	if r.AttachmentDays > 0 {
+		return r.AttachmentDays
+	}
+	if r.DefaultRule.Days > 0 {
+		return r.DefaultRule.Days
+	}
+	return 365
 }
 
 // RetentionRule 是某一类会话的保留规则。0 表示不限制。
@@ -558,10 +586,12 @@ func Default() *Config {
 			EtcdLeaseTTL: Duration(30 * time.Second),
 		},
 		Retention: RetentionConfig{
+			DefaultRule:    RetentionRule{Days: 365},
 			Single:         RetentionRule{Days: 365, MaxMessages: 10000},
 			Group:          RetentionRule{Days: 365, MaxMessages: 50000},
 			System:         RetentionRule{Days: 90, MaxMessages: 1000},
 			UserEventsDays: 30,
+			AttachmentDays: 365,
 			RunAt:          "04:00",
 			BatchSize:      2000,
 			BatchPause:     Duration(50 * time.Millisecond),
@@ -964,6 +994,26 @@ func (c *Config) Validate() error {
 	for id, secret := range c.API.Keys {
 		if strings.TrimSpace(id) == "" || secret == "" {
 			errs = append(errs, "api.keys 的 key 与 secret 均不能为空")
+		}
+	}
+	if c.Retention.RunAt == "" {
+		c.Retention.RunAt = "04:00"
+	}
+	if _, err := time.Parse("15:04", c.Retention.RunAt); err != nil {
+		errs = append(errs, "retention.run_at 必须是 HH:MM 格式")
+	}
+	if c.Retention.BatchSize == 0 {
+		c.Retention.BatchSize = 2000
+	}
+	if c.Retention.BatchSize < 1 || c.Retention.BatchSize > 5000 {
+		errs = append(errs, "retention.batch_size 必须在 1..5000 之间（小批量上限 5000）")
+	}
+	if c.Retention.BatchPause < 0 || c.Retention.UserEventsDays < 0 || c.Retention.AttachmentDays < 0 {
+		errs = append(errs, "retention.batch_pause/user_events_days/attachment_days 不能为负数")
+	}
+	for _, r := range []RetentionRule{c.Retention.DefaultRule, c.Retention.Single, c.Retention.Group, c.Retention.System} {
+		if r.Days < 0 || r.MaxMessages < 0 {
+			errs = append(errs, "retention 规则的 days 与 max_messages 不能为负数（0 表示不限制）")
 		}
 	}
 	if c.Push.GroupID == "" {
