@@ -149,6 +149,7 @@ func (r *apiRole) Start(ctx context.Context) error {
 		ExtraRoutes: func(mux *http.ServeMux) {
 			mgmt.Register(mux)
 			files.Register(mux)
+			(&api.SDKMetricsHandler{}).Register(mux)
 		},
 	})
 	if err != nil {

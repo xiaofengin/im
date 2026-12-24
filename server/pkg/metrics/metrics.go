@@ -118,6 +118,7 @@ func Init() {
 
 	reg.MustRegister(FramesTotal, FrameLatency, ConnsActive, AuthTotal, KafkaLag, SendMsgTotal,
 		HandshakeTotal, AdmitRejectedTotal, ConnCloseTotal, SendQueueLength, SlowConsumerTotal)
+	initExtraMetrics(reg)
 }
 
 // Registry 返回私有注册表。

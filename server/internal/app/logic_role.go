@@ -32,6 +32,7 @@ import (
 	syncpkg "github.com/xiaofeng/im/server/internal/logic/sync"
 	pushpkg "github.com/xiaofeng/im/server/internal/push"
 	kafkastore "github.com/xiaofeng/im/server/internal/store/kafka"
+	"github.com/xiaofeng/im/server/pkg/metrics"
 	"github.com/xiaofeng/im/server/pkg/snowflake"
 	"github.com/xiaofeng/im/server/pkg/snowflake/etcdnode"
 )
@@ -53,6 +54,7 @@ type logicRole struct {
 	readSvc *readpkg.Service
 	kafka   *kafkastore.Producer
 	worker  *fanout.EventWorker
+	lagMon  *kafkastore.LagMonitor
 	watchWG sync.WaitGroup
 	started bool
 	stopped bool
@@ -422,6 +424,16 @@ func (r *logicRole) Start(ctx context.Context) error {
 	r.kafka = kafkaProducer
 	r.worker = worker
 	r.started = true
+	metrics.Init()
+	metrics.RegisterDBPool("logic", db)
+	if lagMon, lerr := kafkastore.NewLagMonitor(conf.Kafka.Brokers); lerr == nil {
+		r.lagMon = lagMon
+		fanoutG := conf.Logic.FanoutGroup
+		if fanoutG == "" {
+			fanoutG = "im-fanout-worker"
+		}
+		go lagMon.Run(lifeCtx, []string{fanoutG, "im-webhook", "im-webhook-user", "im-push", "im-push-user"}, 15*time.Second, log)
+	}
 
 	go runFanoutSupervised(lifeCtx, worker.Run, log.With("role", "logic"), ctxSleep)
 
@@ -489,6 +501,9 @@ func (r *logicRole) Stop(ctx context.Context) error {
 	}
 	if r.cancel != nil {
 		r.cancel()
+	}
+	if r.lagMon != nil {
+		r.lagMon.Close()
 	}
 	if r.worker != nil {
 		r.worker.Close()

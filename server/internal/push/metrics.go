@@ -30,11 +30,20 @@ func NewPushMetrics(reg prometheus.Registerer) *PushMetrics {
 		Buckets: prometheus.DefBuckets,
 	}, []string{"provider"})
 
-	return &PushMetrics{
+	m := &PushMetrics{
 		total:    registerCounter(reg, total),
 		retries:  registerCounter(reg, retries),
 		duration: registerHist(reg, duration),
 	}
+	// 预置各通道结果 0 值序列，避免尚无推送或失败为 0 时成功率表达式分母缺失。
+	for _, provider := range []string{"apns", "fcm", "huawei", "honor", "xiaomi", "oppo", "vivo", "meizu"} {
+		for _, res := range []string{"success", "failed", "invalid_token"} {
+			m.total.WithLabelValues(provider, res).Add(0)
+		}
+		m.retries.WithLabelValues(provider).Add(0)
+		m.duration.WithLabelValues(provider).Observe(0)
+	}
+	return m
 }
 
 func registerCounter(reg prometheus.Registerer, c *prometheus.CounterVec) *prometheus.CounterVec {

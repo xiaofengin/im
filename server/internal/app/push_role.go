@@ -106,6 +106,7 @@ func (r *pushRole) Start(ctx context.Context) error {
 	}
 
 	metrics.Init()
+	metrics.RegisterDBPool("push", db)
 	online := func(c context.Context, uid string) (map[string]pushpkg.OnlineRoute, error) {
 		m, err := reg.LookupDeviceMap(c, uid)
 		if err != nil {

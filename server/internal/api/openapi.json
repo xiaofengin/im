@@ -355,12 +355,103 @@
             "name": "key",
             "in": "query",
             "required": true,
-            "schema": { "type": "string", "description": "uploads/... 或 thumbs/... 对象 key" }
+            "schema": {
+              "type": "string",
+              "description": "uploads/... 或 thumbs/... 对象 key"
+            }
           }
         ],
         "responses": {
-          "302": { "description": "跳转到最新 S3 预签名下载 URL" },
-          "401": { "description": "未鉴权" }
+          "302": {
+            "description": "跳转到最新 S3 预签名下载 URL"
+          },
+          "401": {
+            "description": "未鉴权"
+          }
+        }
+      }
+    },
+    "/api/v1/metrics/sdk": {
+      "post": {
+        "summary": "SDK 增量监控指标上报（用户 JWT Bearer 鉴权，P13-6）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "platform"
+                ],
+                "properties": {
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "ios",
+                      "android",
+                      "flutter"
+                    ]
+                  },
+                  "connect_ok": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "connect_fail": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "connect_ms": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "reconnects": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "recovery_ms": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "sync_ms": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "crashes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "e2e_latency_ms": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "ack_timeouts": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "send_retries": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "上报成功"
+          },
+          "400": {
+            "description": "参数非法"
+          },
+          "401": {
+            "description": "未鉴权"
+          }
         }
       }
     }

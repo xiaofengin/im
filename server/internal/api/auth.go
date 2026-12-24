@@ -75,7 +75,7 @@ func (a *hmacAuth) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 文件上传/下载端点允许终端用户使用自己的 JWT（Bearer），不能接触业务 HMAC 密钥。
 		// 管理端 API 仍只接受业务方 API Key + HMAC。
-		if strings.HasPrefix(r.URL.Path, "/api/v1/files/") && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		if (strings.HasPrefix(r.URL.Path, "/api/v1/files/") || r.URL.Path == "/api/v1/metrics/sdk") && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			if a.verifier == nil {
 				writeAPIError(w, errs.New(commonv1.Code_CODE_UNAUTHENTICATED, "JWT 鉴权未配置"))
 				return

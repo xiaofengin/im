@@ -7,7 +7,7 @@ scrape_configs:
   # 单机形态下多个角色在一个进程里，因此只有一个目标。
   - job_name: imserver
     static_configs:
-      - targets: ["host.docker.internal:9100"]
+      - targets: ["host.docker.internal:9090"]
         labels:
           service: imserver
 

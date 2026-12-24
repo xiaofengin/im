@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"runtime/debug"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/xiaofeng/im/server/internal/auth"
 	"github.com/xiaofeng/im/server/internal/perm"
 	"github.com/xiaofeng/im/server/pkg/errs"
+	"github.com/xiaofeng/im/server/pkg/metrics"
 )
 
 // Uplink 实现 internal.Gateway.Uplink：接收网关上行帧，按 cmd 分发并写回响应。
@@ -94,13 +96,16 @@ func (s *Server) accept(ctx context.Context, out chan<- *internalv1.DownlinkFram
 	if err := s.exec.Submit(key, func() { s.process(ctx, req, out) }); err != nil {
 		s.log.WarnContext(ctx, "Logic 请求排队被拒绝",
 			"uid", req.UID, "conn", req.ConnID, "cmd", uint32(req.Cmd), "err", err)
+		metrics.ObserveLogicRequest(uint32(req.Cmd), "rejected", -1)
 		s.send(ctx, out, errFrame(req, errs.ErrBusy))
 	}
 }
 
 // process 在对应 uid 的串行 worker 中执行一条请求。
 func (s *Server) process(streamCtx context.Context, req *Request, out chan<- *internalv1.DownlinkFrame) {
+	start := time.Now()
 	if req.UID == "" || req.ConnID == "" {
+		metrics.ObserveLogicRequest(uint32(req.Cmd), "error", time.Since(start).Seconds())
 		f := errFrame(req, errs.New(commonv1.Code_CODE_INVALID_PARAM, "缺少 uid 或 conn_id"))
 		s.send(streamCtx, out, f)
 		return
@@ -119,6 +124,14 @@ func (s *Server) process(streamCtx context.Context, req *Request, out chan<- *in
 
 	resp, err := s.invoke(hctx, req, h)
 	frame := s.buildResponse(streamCtx, req, resp, err)
+	result := "error"
+	if frame != nil && frame.Code == 0 {
+		result = "ok"
+	}
+	metrics.ObserveLogicRequest(uint32(req.Cmd), result, time.Since(start).Seconds())
+	if req.Cmd == framev1.Cmd_CMD_SEND_MSG {
+		metrics.SendMsgInc(result)
+	}
 	s.send(streamCtx, out, frame)
 }
 
