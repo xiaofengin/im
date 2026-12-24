@@ -1,0 +1,155 @@
+{
+  "groups": [
+    {
+      "name": "im-availability",
+      "interval": "30s",
+      "rules": [
+        {
+          "alert": "ImServerDown",
+          "expr": "up{job=\"imserver\"} == 0",
+          "for": "1m",
+          "labels": {"severity": "critical", "team": "im"},
+          "annotations": {
+            "summary": "imserver 实例下线超过 1 分钟（{{ $labels.instance }}）",
+            "description": "Prometheus 连续 1 分钟无法抓取目标 /metrics，实例进程退出、端口不通或 metrics 监听异常。",
+            "runbook": "docs/runbook.md#imserverdown"
+          }
+        },
+        {
+          "alert": "ImConnectionsDrop",
+          "expr": "(im_connections_active < 0.9 * avg_over_time(im_connections_active[30m])) and (avg_over_time(im_connections_active[30m]) > 100)",
+          "for": "5m",
+          "labels": {"severity": "critical", "team": "im"},
+          "annotations": {
+            "summary": "网关在线连接数骤降超过 10%（当前 {{ $value }}）",
+            "description": "实例在线连接数持续 5 分钟低于 30 分钟均值的 90%，可能存在网络分区、网关异常重启或重连准入瓶颈。",
+            "runbook": "docs/runbook.md#imconnectionsdrop"
+          }
+        }
+      ]
+    },
+    {
+      "name": "im-logic",
+      "interval": "30s",
+      "rules": [
+        {
+          "alert": "ImMessageLatencyP99High",
+          "expr": "(histogram_quantile(0.99, sum by (le) (rate(im_sdk_e2e_latency_seconds_bucket[5m]))) > 1) and (sum(rate(im_sdk_e2e_latency_seconds_count[5m])) > 1)",
+          "for": "5m",
+          "labels": {"severity": "warning", "team": "im"},
+          "annotations": {
+            "summary": "消息端到端延迟 P99 超过 1s（当前 {{ $value }}s）",
+            "description": "SDK 上报的端到端延迟 P99 持续 5 分钟大于 1 秒且样本速率 > 1/s，需排查 Logic/MySQL 写入与网关下发队列。",
+            "runbook": "docs/runbook.md#immsglatencyhigh"
+          }
+        },
+        {
+          "alert": "ImLogicLatencyP99High",
+          "expr": "(histogram_quantile(0.99, sum by (le) (rate(im_logic_request_duration_seconds_bucket[5m]))) > 1) and (sum(rate(im_logic_request_duration_seconds_count[5m])) > 10)",
+          "for": "5m",
+          "labels": {"severity": "warning", "team": "im"},
+          "annotations": {
+            "summary": "Logic 请求处理延迟 P99 超过 1s（当前 {{ $value }}s）",
+            "description": "Logic 内部处理延迟 P99 持续超过 1 秒，常见于 MySQL 连接池排队、行锁竞争或慢查询。",
+            "runbook": "docs/runbook.md#imlogiclatencyp99high"
+          }
+        },
+        {
+          "alert": "ImLogicErrorRateHigh",
+          "expr": "(sum(rate(im_logic_requests_total{result=\"error\"}[5m])) / clamp_min(sum(rate(im_logic_requests_total[5m])), 0.001) > 0.01) and (sum(rate(im_logic_requests_total[5m])) > 10)",
+          "for": "5m",
+          "labels": {"severity": "critical", "team": "im"},
+          "annotations": {
+            "summary": "Logic 请求错误率超过 1%（当前 {{ $value | humanizePercentage }}）",
+            "description": "Logic 内部处理错误占比持续 5 分钟高于 1%（样本速率 > 10/s），需检查 MySQL/Redis/Kafka 错误日志。",
+            "runbook": "docs/runbook.md#imlogicerrorratehigh"
+          }
+        }
+      ]
+    },
+    {
+      "name": "im-storage",
+      "interval": "30s",
+      "rules": [
+        {
+          "alert": "ImKafkaLagGrowing",
+          "expr": "(sum by (group) (im_kafka_consumer_lag) > 5000) and (predict_linear(sum by (group) (im_kafka_consumer_lag[15m]), 1800) > 20000)",
+          "for": "15m",
+          "labels": {"severity": "warning", "team": "im"},
+          "annotations": {
+            "summary": "Kafka 消费组 Lag 持续增长（{{ $labels.group }} 当前积压 {{ $value }}）",
+            "description": "消费组积压超过 5000 且按 15 分钟趋势预测半小时后超 2 万，fanout/webhook/push 消费速度落后于生产。",
+            "runbook": "docs/runbook.md#imkafkalaggrowing"
+          }
+        },
+        {
+          "alert": "ImDBPoolSaturated",
+          "expr": "sum by (role) (im_db_pool_in_use) / clamp_min(sum by (role) (im_db_pool_max_open), 1) > 0.9",
+          "for": "5m",
+          "labels": {"severity": "warning", "team": "im"},
+          "annotations": {
+            "summary": "MySQL 连接池使用率超过 90%（{{ $labels.role }}，当前 {{ $value | humanizePercentage }}）",
+            "description": "数据库连接池长时间接近打满，新请求将排队等待连接导致 RTT 上升。",
+            "runbook": "docs/runbook.md#imdbpoolsaturated"
+          }
+        },
+        {
+          "alert": "ImJanitorErrors",
+          "expr": "increase(im_janitor_runs_total{result=\"error\"}[1h]) > 0",
+          "for": "0m",
+          "labels": {"severity": "warning", "team": "im"},
+          "annotations": {
+            "summary": "数据保留 janitor 最近 1 小时出现清理失败",
+            "description": "janitor 轮次返回 error，已保存断点下轮续跑，但需排查 MySQL/S3/锁异常避免数据无限膨胀。",
+            "runbook": "docs/runbook.md#imjanitorerrors"
+          }
+        }
+      ]
+    },
+    {
+      "name": "im-gateway-load",
+      "interval": "30s",
+      "rules": [
+        {
+          "alert": "ImSlowConsumerSpike",
+          "expr": "sum(rate(im_slow_consumer_total[5m])) > 10",
+          "for": "5m",
+          "labels": {"severity": "warning", "team": "im"},
+          "annotations": {
+            "summary": "慢消费者断开速率超过 10/s（当前 {{ $value }}）",
+            "description": "单连接写队列持续堆积触发网关主动断开慢客户端，可能是扇出洪峰或下行网络拥塞。",
+            "runbook": "docs/runbook.md#imslowconsumerspike"
+          }
+        },
+        {
+          "alert": "ImAdmitRejectedHigh",
+          "expr": "rate(im_admit_rejected_total[5m]) > 100",
+          "for": "5m",
+          "labels": {"severity": "warning", "team": "im"},
+          "annotations": {
+            "summary": "网关准入拒绝（4010）速率超过 100/s",
+            "description": "握手速率超出 gateway.admit 配置阈值触发限流保护，检查是否重连风暴或遭遇握手洪水。",
+            "runbook": "docs/runbook.md#imadmitrejectedhigh"
+          }
+        }
+      ]
+    },
+    {
+      "name": "im-push",
+      "interval": "30s",
+      "rules": [
+        {
+          "alert": "ImPushSuccessRateLow",
+          "expr": "(sum(rate(im_push_total{result=\"success\"}[5m])) / clamp_min(sum(rate(im_push_total[5m])), 0.001) < 0.95) and (sum(rate(im_push_total[5m])) > 0.2)",
+          "for": "10m",
+          "labels": {"severity": "warning", "team": "im"},
+          "annotations": {
+            "summary": "离线推送成功率低于 95%（当前 {{ $value | humanizePercentage }}）",
+            "description": "推送成功率持续 10 分钟低于 95%，需区分厂商通道 failed 与客户端 token 失效 invalid_token。",
+            "runbook": "docs/runbook.md#impushsuccessratelow"
+          }
+        }
+      ]
+    }
+  ]
+}
