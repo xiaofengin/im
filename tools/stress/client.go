@@ -1,0 +1,303 @@
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
+	eventv1 "github.com/xiaofeng/im/server/gen/proto/im/event/v1"
+	framev1 "github.com/xiaofeng/im/server/gen/proto/im/frame/v1"
+	messagev1 "github.com/xiaofeng/im/server/gen/proto/im/message/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+const stressExtraMagic = "IMSTRS01" // TextContent.extra 前 8 字节魔数，后 8 字节毫秒发送时间戳
+
+type connMetrics struct {
+	Connected    *atomic.Int64 // 当前在线连接数
+	ConnectTotal *atomic.Int64 // 累计成功鉴权连接数
+	ConnectFails *atomic.Int64
+	Reconnects   *atomic.Int64
+	ClosedBy4011 *atomic.Int64
+	ClosedBy4010 *atomic.Int64
+	ClosedBy4002 *atomic.Int64
+	OtherCloses  *atomic.Int64
+	MsgsReceived *atomic.Int64 // 接收到的 message.new 事件条数（含群聊扩散扇出）
+	ackHist      *LatencyHist
+	e2eHist      *LatencyHist
+}
+
+func newConnMetrics() *connMetrics {
+	return &connMetrics{
+		Connected: new(atomic.Int64), ConnectTotal: new(atomic.Int64), ConnectFails: new(atomic.Int64),
+		Reconnects: new(atomic.Int64), ClosedBy4011: new(atomic.Int64), ClosedBy4010: new(atomic.Int64),
+		ClosedBy4002: new(atomic.Int64), OtherCloses: new(atomic.Int64), MsgsReceived: new(atomic.Int64),
+		ackHist: &LatencyHist{}, e2eHist: &LatencyHist{},
+	}
+}
+
+// StressConn 是一条低内存占用的压测 WS 连接（每连接仅 1 个读 goroutine）。
+type StressConn struct {
+	ws          *websocket.Conn
+	uid         string
+	devID       string
+	reqID       atomic.Uint64
+	writeMu     sync.Mutex
+	sendMu      sync.Mutex
+	respCh      chan *framev1.Frame
+	done        chan struct{}
+	closeStatus int
+	closeReason string
+	m           *connMetrics
+
+	closeOnce sync.Once
+}
+
+func sharedHTTPClient(maxConns int) *http.Client {
+	if maxConns <= 0 {
+		maxConns = 200000
+	}
+	return &http.Client{Transport: &http.Transport{
+		MaxIdleConns: maxConns, MaxIdleConnsPerHost: maxConns,
+		DisableCompression: true,
+	}}
+}
+
+func dialAuth(ctx context.Context, wsURL, token, uid, devID string, hc *http.Client, m *connMetrics) (*StressConn, error) {
+	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+		HTTPClient: hc, Subprotocols: []string{"im.v1"},
+		CompressionMode: websocket.CompressionDisabled,
+	})
+	if err != nil {
+		return nil, err
+	}
+	ws.SetReadLimit(4 << 20)
+	c := &StressConn{
+		ws: ws, uid: uid, devID: devID,
+		respCh: make(chan *framev1.Frame, 64), done: make(chan struct{}), m: m,
+	}
+	// 鉴权在启动读循环前同步完成
+	body, _ := proto.Marshal(&framev1.AuthReq{
+		Token: token, DeviceId: devID, Platform: commonv1.Platform_PLATFORM_IOS,
+		DeviceName: "stress-client", AppVersion: "0.1.0", SdkVersion: "0.1.0", ProtoVersion: 1,
+	})
+	if err := c.writeFrame(ctx, &framev1.Frame{Cmd: uint32(framev1.Cmd_CMD_AUTH), ReqId: 1, Body: body}); err != nil {
+		_ = ws.CloseNow()
+		return nil, err
+	}
+	authCtx, authCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer authCancel()
+	for {
+		typ, raw, err := ws.Read(authCtx)
+		if err != nil {
+			status := int(websocket.CloseStatus(err))
+			_ = ws.CloseNow()
+			return nil, fmt.Errorf("AUTH read: %w (close=%d)", err, status)
+		}
+		if typ != websocket.MessageBinary {
+			continue
+		}
+		var f framev1.Frame
+		if proto.Unmarshal(raw, &f) != nil {
+			continue
+		}
+		if f.Cmd == uint32(framev1.Cmd_CMD_AUTH) {
+			if f.Code != 0 {
+				_ = ws.CloseNow()
+				return nil, fmt.Errorf("AUTH code=%d msg=%s", f.Code, f.Msg)
+			}
+			break
+		}
+	}
+
+	m.Connected.Add(1)
+	m.ConnectTotal.Add(1)
+	go c.readLoop()
+	return c, nil
+}
+
+func (c *StressConn) writeFrame(ctx context.Context, f *framev1.Frame) error {
+	raw, err := proto.Marshal(f)
+	if err != nil {
+		return err
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return c.ws.Write(wctx, websocket.MessageBinary, raw)
+}
+
+func (c *StressConn) readLoop() {
+	defer c.finish()
+	for {
+		typ, raw, err := c.ws.Read(context.Background())
+		if err != nil {
+			c.closeStatus = int(websocket.CloseStatus(err))
+			var ce websocket.CloseError
+			if errors.As(err, &ce) {
+				c.closeReason = ce.Reason
+			} else {
+				c.closeReason = err.Error()
+			}
+			switch c.closeStatus {
+			case 4011:
+				c.m.ClosedBy4011.Add(1)
+			case 4010:
+				c.m.ClosedBy4010.Add(1)
+			case 4002:
+				c.m.ClosedBy4002.Add(1)
+			default:
+				c.m.OtherCloses.Add(1)
+			}
+			return
+		}
+		if typ != websocket.MessageBinary {
+			continue
+		}
+		var f framev1.Frame
+		if proto.Unmarshal(raw, &f) != nil {
+			continue
+		}
+		if f.Cmd == uint32(framev1.Cmd_CMD_EVENT_PUSH) {
+			var push eventv1.EventPush
+			if proto.Unmarshal(f.Body, &push) == nil {
+				for _, ev := range push.Events {
+					if ev == nil {
+						continue
+					}
+					c.m.MsgsReceived.Add(1)
+					if msg := ev.GetMessageNew(); msg != nil {
+						var tc messagev1.TextContent
+						if proto.Unmarshal(msg.Content, &tc) == nil && len(tc.Extra) >= 16 && string(tc.Extra[:8]) == stressExtraMagic {
+							sentMs := int64(binary.BigEndian.Uint64(tc.Extra[8:16]))
+							lat := time.Now().UnixMilli() - sentMs
+							if lat >= 0 {
+								c.m.e2eHist.Observe(time.Duration(lat) * time.Millisecond)
+							}
+						}
+					}
+				}
+			}
+			continue
+		}
+		select {
+		case c.respCh <- &f:
+		default:
+		}
+	}
+}
+
+// Ping 发送一次轻量心跳帧。
+func (c *StressConn) Ping() {
+	_ = c.writeFrame(context.Background(), &framev1.Frame{Cmd: uint32(framev1.Cmd_CMD_PING), ReqId: c.reqID.Add(1)})
+}
+
+func (c *StressConn) Done() <-chan struct{} { return c.done }
+
+// SendMsg 同步发送一条文本消息并等待匹配 req_id 的 ACK，返回 RTT。
+func (c *StressConn) SendMsg(ctx context.Context, cid, text string) (time.Duration, error) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+
+	extra := make([]byte, 16)
+	copy(extra[:8], stressExtraMagic)
+	binary.BigEndian.PutUint64(extra[8:16], uint64(time.Now().UnixMilli()))
+	content, _ := proto.Marshal(&messagev1.TextContent{Text: text, Extra: extra})
+	reqID := c.reqID.Add(1) + 1000 // 与 PING 的 req_id 段错开
+	body, _ := proto.Marshal(&messagev1.SendMsgReq{
+		Cid: cid, Type: messagev1.MsgType_MSG_TEXT, Content: content,
+		ClientMsgId: fmt.Sprintf("stress-%s-%d", c.devID, reqID),
+	})
+	start := time.Now()
+	if err := c.writeFrame(ctx, &framev1.Frame{Cmd: uint32(framev1.Cmd_CMD_SEND_MSG), ReqId: reqID, Body: body}); err != nil {
+		return 0, err
+	}
+	waitCtx := ctx
+	if _, ok := waitCtx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
+	for {
+		select {
+		case <-c.done:
+			return 0, errors.New("连接已关闭")
+		case <-waitCtx.Done():
+			return 0, waitCtx.Err()
+		case resp := <-c.respCh:
+			if resp.ReqId != reqID {
+				continue
+			}
+			if resp.Code != 0 {
+				return 0, fmt.Errorf("SEND_MSG code=%d msg=%s", resp.Code, resp.Msg)
+			}
+			rtt := time.Since(start)
+			c.m.ackHist.Observe(rtt)
+			return rtt, nil
+		}
+	}
+}
+
+func (c *StressConn) finish() {
+	c.closeOnce.Do(func() {
+		close(c.done)
+		c.m.Connected.Add(-1)
+		_ = c.ws.CloseNow()
+	})
+}
+
+func (c *StressConn) Close() {
+	_ = c.ws.Close(websocket.StatusNormalClosure, "stress done")
+	c.finish()
+}
+
+func (c *StressConn) Drop() {
+	_ = c.ws.CloseNow()
+	c.finish()
+}
+
+// CloseCodeHintDelay 解析 4010/4011 的 JSON 原因（retry_after / spread）作为重连延迟提示。
+func CloseCodeHintDelay(closeStatus int, reason string, randFloat func() float64) (time.Duration, bool) {
+	if closeStatus != 4010 && closeStatus != 4011 {
+		return 0, false
+	}
+	var m map[string]int64
+	if json.Unmarshal([]byte(reason), &m) != nil {
+		return 0, true
+	}
+	if closeStatus == 4010 && m["retry_after"] > 0 {
+		return time.Duration(m["retry_after"]) * time.Second, true
+	}
+	if closeStatus == 4011 && m["spread"] > 0 {
+		if randFloat == nil {
+			return 0, true
+		}
+		sec := float64(m["spread"]) * randFloat()
+		return time.Duration(sec * float64(time.Second)), true
+	}
+	return 0, true
+}
+
+func splitWSURLs(s string) []string {
+	parts := strings.Split(s, ",")
+	var out []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}

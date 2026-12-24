@@ -210,8 +210,8 @@ helm-package: ## 打包 Helm Chart（P13-8）
 	@echo "待 P13-8 实现：helm package deploy/helm/im"
 
 .PHONY: stress
-stress: ## 运行压测客户端（P13-1）
-	@echo "待 P13-1 实现：cd tools/stress && go run ."
+stress: ## 运行压测客户端（P13-1），通过 STRESS_ARGS 传递参数
+	cd $(ROOT)/tools/stress && go run . $(STRESS_ARGS)
 
 # ---------- 辅助 ----------
 
