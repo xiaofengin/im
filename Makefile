@@ -187,6 +187,10 @@ sdk-ios: ## 编译 iOS .xcframework（arm64 真机 + arm64/x86_64 模拟器，�
 sdk-android: ## 编译 Android .aar（arm64-v8a、armeabi-v7a、x86_64，逐 ABI ≤12MiB）
 	bash $(ROOT)/scripts/sdk-android.sh
 
+.PHONY: sdk-android-maven-local
+sdk-android-maven-local: sdk-android ## 将 imcore 与原生 imcore-go 发布到本地 Maven 仓库（~/.m2）
+	cd $(ROOT)/sdk/android && ./gradlew :imcore:publishToMavenLocal :imcore-go:publishToMavenLocal
+
 .PHONY: sdk-flutter
 sdk-flutter: ## 生成 Flutter 插件（P11）
 	@echo "待 P11 实现：pigeon 代码生成与插件打包"

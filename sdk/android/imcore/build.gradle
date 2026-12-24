@@ -1,5 +1,6 @@
 apply plugin: 'com.android.library'
 apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'maven-publish'
 
 android {
     namespace 'com.xiaofeng.imkit'
@@ -9,6 +10,10 @@ android {
         minSdk 24
         targetSdk 34
         consumerProguardFiles 'consumer-rules.pro'
+    }
+
+    publishing {
+        singleVariant('release')
     }
 
     compileOptions {
@@ -40,4 +45,53 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-process:2.7.0'
 
     testImplementation 'junit:junit:4.13.2'
+}
+
+publishing {
+    repositories {
+        if (project.hasProperty('mavenRepoUrl')) {
+            maven {
+                url = project.property('mavenRepoUrl')
+                credentials {
+                    username = project.findProperty('mavenRepoUser') ?: ''
+                    password = project.findProperty('mavenRepoPassword') ?: ''
+                }
+            }
+        }
+    }
+}
+
+afterEvaluate {
+    publishing.publications.create('release', MavenPublication) {
+        from components.release
+        groupId = rootProject.group
+        artifactId = 'imkit'
+        version = rootProject.version
+        pom {
+            name = 'IMKit Android'
+            description = 'IM Android Kotlin wrapper SDK (coroutines/Flow) over Go Core'
+            url = 'https://github.com/xiaofengin/im'
+        }
+        pom.withXml { xml ->
+            def rootNode = xml.asNode()
+            def lname = { n -> n.name().toString().tokenize('}').last() }
+            def existing = rootNode.children().find { lname(it) == 'dependencies' }
+            def depsNode = existing != null ? existing : rootNode.appendNode('dependencies')
+            new ArrayList(depsNode.children()).each { child ->
+                if (lname(child) == 'dependency') {
+                    def gid = child.children().find { lname(it) == 'groupId' }?.text()
+                    def aid = child.children().find { lname(it) == 'artifactId' }?.text()
+                    if (gid == 'com.xiaofeng.im' && aid == 'imcore-go') {
+                        depsNode.remove(child)
+                    }
+                }
+            }
+            def d = depsNode.appendNode('dependency')
+            d.appendNode('groupId', 'com.xiaofeng.im')
+            d.appendNode('artifactId', 'imcore-go')
+            d.appendNode('version', rootProject.version.toString())
+            d.appendNode('type', 'aar')
+            d.appendNode('scope', 'compile')
+        }
+    }
 }

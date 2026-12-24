@@ -1,4 +1,27 @@
 // 官方推荐的本地 AAR 包装模块：将 gomobile 产物作为独立依赖导出，避免库模块嵌套 AAR 丢 jni。
+apply plugin: 'maven-publish'
+
 def aarFile = file('IMCore.aar')
 configurations { create('default') }
 artifacts.add('default', aarFile)
+
+publishing {
+    publications {
+        imcoreGo(MavenPublication) {
+            groupId = rootProject.group
+            artifactId = 'imcore-go'
+            version = rootProject.version
+            artifact aarFile
+            pom {
+                name = 'IMCore Go Bindings'
+                description = 'gomobile generated Go Core native bindings and shared libraries for Android'
+                url = 'https://github.com/xiaofengin/im'
+            }
+            pom.withXml {
+                def root = asNode()
+                root.children().removeAll { it.name().toString().endsWith('packaging') }
+                root.appendNode('packaging', 'aar')
+            }
+        }
+    }
+}

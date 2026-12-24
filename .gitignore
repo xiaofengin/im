@@ -18,6 +18,7 @@ vendor/
 /sdk/bin/
 *.xcframework
 *.aar
+sdk/android/imcore-go/*-sources.jar
 *.framework
 sdk/ios/build/
 sdk/android/.gradle/
