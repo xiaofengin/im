@@ -12,7 +12,6 @@ import (
 //	NewLogicRole    → P3
 //	NewPushRole     → P9
 //	NewWebhookRole  → P12
-//	NewAPIRole      → P12
 //	NewJanitorRole  → P10
 //
 // 替换时保持函数签名不变，main.go 与 Runner 不需要改动。
@@ -66,11 +65,6 @@ func NewPushRole(deps Deps) (Role, error) {
 // NewWebhookRole 构造 Webhook 分发角色，P12 实现。
 func NewWebhookRole(deps Deps) (Role, error) {
 	return newStubRole("webhook", deps, "P12"), nil
-}
-
-// NewAPIRole 构造 REST API 角色，P12 实现。
-func NewAPIRole(deps Deps) (Role, error) {
-	return newStubRole("api", deps, "P12"), nil
 }
 
 // NewJanitorRole 构造定时任务角色（数据过期清理等），P10 实现。

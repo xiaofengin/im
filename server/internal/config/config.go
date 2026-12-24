@@ -72,6 +72,28 @@ type Config struct {
 	ChannelTypes ChannelTypesConfig `json:"channel_types"`
 	// Observability 是指标与链路追踪配置（见 pkg/metrics、pkg/tracing）。
 	Observability ObservabilityConfig `json:"observability"`
+	// API 是 REST API 角色配置（P12-1）。
+	API APIConfig `json:"api"`
+}
+
+// APIConfig 是 REST API 服务配置。
+type APIConfig struct {
+	// Listen 是 HTTP 监听地址，默认 ":8081"。
+	Listen string `json:"listen"`
+	// Keys 是业务方 API Key ID → HMAC 密钥；为空时拒绝全部业务请求（fail-closed）。
+	Keys map[string]string `json:"keys"`
+	// SignatureWindow 是 X-Timestamp 允许的最大时间偏差（同时是 nonce 防重放窗口），默认 5m。
+	SignatureWindow Duration `json:"signature_window"`
+	// RatePerSecond 是每个 API Key 的令牌桶速率，默认 50；0 表示不限制。
+	RatePerSecond float64 `json:"rate_per_second"`
+	// RateBurst 是每个 API Key 的令牌桶容量，默认 100。
+	RateBurst int `json:"rate_burst"`
+	// MaxBodyBytes 是请求体大小上限，默认 4MiB。
+	MaxBodyBytes int64 `json:"max_body_bytes"`
+	// RequestTimeout 是单次 REST 调用 Logic 的超时，默认 15s。
+	RequestTimeout Duration `json:"request_timeout"`
+	// LogicAddrs 是可选的直连 Logic gRPC 地址列表；非空时不依赖 etcd 发现 Logic。
+	LogicAddrs []string `json:"logic_addrs"`
 }
 
 // ServerConfig 是进程级配置。
@@ -509,6 +531,14 @@ func Default() *Config {
 				ReadReceipts:      false,
 			},
 		},
+		API: APIConfig{
+			Listen:          ":8081",
+			SignatureWindow: Duration(5 * time.Minute),
+			RatePerSecond:   50,
+			RateBurst:       100,
+			MaxBodyBytes:    4 << 20,
+			RequestTimeout:  Duration(15 * time.Second),
+		},
 		Observability: ObservabilityConfig{
 			Metrics: MetricsConfig{
 				Enabled: true,
@@ -577,6 +607,19 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv(envPrefix + "ETCD_ENDPOINTS"); v != "" {
 		cfg.Etcd.Endpoints = splitCSV(v)
+	}
+	if v := os.Getenv(envPrefix + "API_LISTEN"); v != "" {
+		cfg.API.Listen = v
+	}
+	if v := os.Getenv(envPrefix + "API_KEYS"); v != "" {
+		keys := map[string]string{}
+		for _, pair := range strings.Split(v, ",") {
+			id, secret, ok := strings.Cut(strings.TrimSpace(pair), ":")
+			if ok && id != "" && secret != "" {
+				keys[id] = secret
+			}
+		}
+		cfg.API.Keys = keys
 	}
 }
 
@@ -734,6 +777,29 @@ func (c *Config) Validate() error {
 	}
 	if c.Logic.QueueSize <= 0 {
 		errs = append(errs, "logic.queue_size 必须大于 0")
+	}
+	if c.API.Listen == "" {
+		errs = append(errs, "api.listen 不能为空")
+	}
+	if c.API.SignatureWindow <= 0 {
+		errs = append(errs, "api.signature_window 必须大于 0")
+	}
+	if c.API.RatePerSecond < 0 {
+		errs = append(errs, "api.rate_per_second 不能为负数")
+	}
+	if c.API.RatePerSecond > 0 && c.API.RateBurst <= 0 {
+		errs = append(errs, "api.rate_burst 在启用限流时必须大于 0")
+	}
+	if c.API.MaxBodyBytes <= 0 {
+		errs = append(errs, "api.max_body_bytes 必须大于 0")
+	}
+	if c.API.RequestTimeout <= 0 {
+		errs = append(errs, "api.request_timeout 必须大于 0")
+	}
+	for id, secret := range c.API.Keys {
+		if strings.TrimSpace(id) == "" || secret == "" {
+			errs = append(errs, "api.keys 的 key 与 secret 均不能为空")
+		}
 	}
 	for _, ct := range []struct {
 		name string

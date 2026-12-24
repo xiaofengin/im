@@ -1,0 +1,78 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "IM Server REST API",
+    "version": "0.1.0",
+    "description": "服务端 REST API（P12）。业务接口使用 API Key + HMAC-SHA256 签名鉴权：请求头 X-API-Key、X-Timestamp（Unix 秒）、X-Signature、可选 X-Nonce。签名串为 method\\nrequestURI\\ntimestamp\\nnonce\\nhex(SHA256(body)) 的 HMAC-SHA256 hex。"
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer" },
+          "msg": { "type": "string" }
+        }
+      },
+      "CreateConversationRequest": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": { "type": "string", "enum": ["single", "group"] },
+          "uid_a": { "type": "string", "description": "type=single 必填" },
+          "uid_b": { "type": "string", "description": "type=single 必填" },
+          "owner_uid": { "type": "string", "description": "type=group 必填" },
+          "name": { "type": "string" },
+          "avatar": { "type": "string" },
+          "notice": { "type": "string" },
+          "member_uids": { "type": "array", "items": { "type": "string" } },
+          "create_req_id": { "type": "string" },
+          "extra": { "type": "string", "format": "byte" }
+        }
+      }
+    }
+  },
+  "security": [{ "ApiKeyAuth": [] }],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "security": [],
+        "summary": "健康检查",
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "security": [],
+        "summary": "OpenAPI 规范",
+        "responses": { "200": { "description": "OpenAPI JSON" } }
+      }
+    },
+    "/api/v1/conversations": {
+      "post": {
+        "summary": "创建会话（单聊或群聊）",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateConversationRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "会话创建成功（data 为 Conversation）" },
+          "400": { "description": "参数错误" },
+          "401": { "description": "鉴权失败" },
+          "429": { "description": "频率限制（code=10003）" }
+        }
+      }
+    }
+  }
+}

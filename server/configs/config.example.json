@@ -151,6 +151,18 @@
     "request_timeout": "10s",
     "queue_size": 256
   },
+  "api": {
+    "listen": ":8081",
+    "keys": {
+      "dev-business": "dev-hmac-secret-change-in-production"
+    },
+    "signature_window": "5m",
+    "rate_per_second": 50,
+    "rate_burst": 100,
+    "max_body_bytes": 4194304,
+    "request_timeout": "15s",
+    "logic_addrs": []
+  },
   "channel_types": {
     "messaging": {
       "enabled": true,
