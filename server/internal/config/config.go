@@ -94,6 +94,17 @@ type PushConfig struct {
 	StaleTokenDays  int        `json:"stale_token_days"` // 设备超过该天数未活跃则清理残留推送 token
 	CleanupInterval Duration   `json:"cleanup_interval"` // 残留 token 定时清理周期
 	APNs            APNsConfig `json:"apns"`
+	FCM             FCMConfig  `json:"fcm"`
+}
+
+// FCMConfig 是 Firebase Cloud Messaging HTTP v1 配置。
+type FCMConfig struct {
+	ProjectID          string `json:"project_id"`
+	ServiceAccountJSON string `json:"service_account_json"` // 完整 service account JSON 内容
+	ServiceAccountPath string `json:"service_account_path"` // 或 JSON 文件路径
+	AccessToken        string `json:"access_token"`         // 可选静态 OAuth2 token（测试/自建网关）
+	BaseURL            string `json:"base_url"`             // 默认 https://fcm.googleapis.com
+	TokenURL           string `json:"token_url"`            // 默认 https://oauth2.googleapis.com/token
 }
 
 // APNsConfig 是 Apple Push Notification service HTTP/2 token 认证配置。
