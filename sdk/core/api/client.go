@@ -67,6 +67,7 @@ type Client struct {
 	uploadMu       sync.RWMutex
 	uploadCancels  map[string]context.CancelFunc
 	uploadProgress UploadProgress
+	httpDNS        HTTPDNSResolver
 }
 
 // NewClient 解析 configPB 并创建实例，不做网络操作。
@@ -157,7 +158,19 @@ func (c *Client) login(uid string, cb Callback) {
 		fail(cb, sender.CodeNetworkUnavailable, err)
 		return
 	}
-	racer, err := conn.NewWebSocketRacer(dialer, nil)
+	c.mu.RLock()
+	httpDNS := c.httpDNS
+	c.mu.RUnlock()
+	var endpointSource *conn.EndpointSource
+	if httpDNS != nil {
+		endpointSource, err = conn.NewEndpointSource(conn.EndpointOptions{Resolver: &httpDNSBridge{resolver: httpDNS}})
+		if err != nil {
+			_ = st.Close()
+			fail(cb, sender.CodeNetworkUnavailable, err)
+			return
+		}
+	}
+	racer, err := conn.NewWebSocketRacer(dialer, endpointSource)
 	if err != nil {
 		_ = st.Close()
 		fail(cb, sender.CodeNetworkUnavailable, err)

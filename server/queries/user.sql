@@ -68,3 +68,11 @@ UPDATE devices SET logged_out = 1 WHERE uid = ? AND device_id = ?;
 
 -- name: TouchDevice :exec
 UPDATE devices SET last_active_at = ? WHERE uid = ? AND device_id = ?;
+
+-- name: EnsureDevicePush :exec
+-- 推送 token 上报时确保设备行存在；已存在时不覆盖登录时间与登录态字段。
+INSERT INTO devices (
+  uid, device_id, platform, device_class, device_name, app_version, sdk_version,
+  push_provider, push_token, logged_out, last_login_at, last_active_at
+) VALUES (?, ?, ?, ?, '', '', '', '', '', 0, ?, ?)
+ON DUPLICATE KEY UPDATE uid = uid;

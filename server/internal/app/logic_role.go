@@ -30,6 +30,7 @@ import (
 	readpkg "github.com/xiaofeng/im/server/internal/logic/read"
 	"github.com/xiaofeng/im/server/internal/logic/seqgen"
 	syncpkg "github.com/xiaofeng/im/server/internal/logic/sync"
+	pushpkg "github.com/xiaofeng/im/server/internal/push"
 	kafkastore "github.com/xiaofeng/im/server/internal/store/kafka"
 	"github.com/xiaofeng/im/server/pkg/snowflake"
 	"github.com/xiaofeng/im/server/pkg/snowflake/etcdnode"
@@ -372,6 +373,13 @@ func (r *logicRole) Start(ctx context.Context) error {
 		if err := srv.Register(cmd, h); err != nil {
 			return fail(fmt.Errorf("logic: 注册群管理处理器 %v: %w", cmd, err))
 		}
+	}
+	pushTokenSvc, err := pushpkg.NewTokenService(db)
+	if err != nil {
+		return fail(fmt.Errorf("logic: 初始化推送 token 服务: %w", err))
+	}
+	if err := srv.Register(framev1.Cmd_CMD_SET_PUSH_TOKEN, pushTokenSvc.HandleSetPushToken); err != nil {
+		return fail(fmt.Errorf("logic: 注册 SET_PUSH_TOKEN 处理器: %w", err))
 	}
 	if err := srv.Register(framev1.Cmd_CMD_MARK_READ, readSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 MARK_READ 处理器: %w", err))

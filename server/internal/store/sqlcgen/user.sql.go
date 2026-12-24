@@ -56,6 +56,36 @@ func (q *Queries) ClearPushToken(ctx context.Context, arg ClearPushTokenParams) 
 	return err
 }
 
+const ensureDevicePush = `-- name: EnsureDevicePush :exec
+INSERT INTO devices (
+  uid, device_id, platform, device_class, device_name, app_version, sdk_version,
+  push_provider, push_token, logged_out, last_login_at, last_active_at
+) VALUES (?, ?, ?, ?, '', '', '', '', '', 0, ?, ?)
+ON DUPLICATE KEY UPDATE uid = uid
+`
+
+type EnsureDevicePushParams struct {
+	Uid          string
+	DeviceID     string
+	Platform     int8
+	DeviceClass  string
+	LastLoginAt  int64
+	LastActiveAt int64
+}
+
+// 推送 token 上报时确保设备行存在；已存在时不覆盖登录时间与登录态字段。
+func (q *Queries) EnsureDevicePush(ctx context.Context, arg EnsureDevicePushParams) error {
+	_, err := q.db.ExecContext(ctx, ensureDevicePush,
+		arg.Uid,
+		arg.DeviceID,
+		arg.Platform,
+		arg.DeviceClass,
+		arg.LastLoginAt,
+		arg.LastActiveAt,
+	)
+	return err
+}
+
 const getUser = `-- name: GetUser :one
 
 SELECT uid, nickname, avatar, extra, status, token_version, created_at, updated_at

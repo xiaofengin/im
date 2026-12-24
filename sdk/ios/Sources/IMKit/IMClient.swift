@@ -104,7 +104,7 @@ final class IMUploadProgressBox: NSObject, ApiUploadProgressProtocol {
 /// 面向 iOS 开发者的 Swift 封装层：async/await + AsyncStream + 主线程回调分发。
 /// 底层通过 gomobile 生成的 `ApiClient` 调用 Go Core，模型为纯值类型 `struct`。
 public final class IMClient {
-    private let raw: ApiClient
+    let raw: ApiClient
     private let listenerBox = IMListenerBox()
     private var tokenBox: IMTokenBox?
     private var uploadProgressBox: IMUploadProgressBox?
@@ -159,6 +159,11 @@ public final class IMClient {
             body(cb)
         }
         return data
+    }
+
+    func invokeVoidPublic(_ body: @escaping (ApiClient, ApiCallbackProtocol) -> Void) async throws {
+        let raw = self.raw
+        try await invokeVoid { cb in body(raw, cb) }
     }
 
     private func invokeVoid(_ body: @escaping (ApiCallbackProtocol) -> Void) async throws {
