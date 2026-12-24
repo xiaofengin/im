@@ -2,6 +2,8 @@ module github.com/xiaofeng/im/server/tools/stress
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require (
 	github.com/coder/websocket v1.8.16
 	github.com/go-sql-driver/mysql v1.11.0
@@ -37,7 +39,7 @@ require (
 	go.uber.org/atomic v1.7.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.17.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect

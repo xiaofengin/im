@@ -2,6 +2,8 @@ module github.com/xiaofeng/im/sdk/core
 
 go 1.26.0
 
+toolchain go1.27.5
+
 tool golang.org/x/mobile/cmd/gobind
 
 tool golang.org/x/mobile/cmd/gomobile

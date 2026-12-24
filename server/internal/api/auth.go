@@ -58,8 +58,20 @@ type hmacAuth struct {
 	verifier TokenVerifier
 	now      func() time.Time
 
-	nonceMu sync.Mutex
-	nonces  map[string]time.Time
+	nonceMu   sync.Mutex
+	nonces    map[string]time.Time
+	lastSweep time.Time
+}
+
+// userJWTPaths 是允许使用终端用户 Bearer JWT 访问的精确 REST 路径白名单。
+// 必须精确匹配而非前缀匹配，防止 /api/v1/files/../... 或未来新增的 files 子路由意外暴露给 JWT 主体。
+var userJWTPaths = map[string]bool{
+	"/api/v1/files/uploads":  true,
+	"/api/v1/files/parts":    true,
+	"/api/v1/files/complete": true,
+	"/api/v1/files/abort":    true,
+	"/api/v1/files/download": true,
+	"/api/v1/metrics/sdk":    true,
 }
 
 func newHMACAuth(provider configProvider, verifier TokenVerifier) *hmacAuth {
@@ -73,9 +85,14 @@ func newHMACAuth(provider configProvider, verifier TokenVerifier) *hmacAuth {
 
 func (a *hmacAuth) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conf := a.provider.Get().API
+		maxBody := conf.MaxBodyBytes
+		if maxBody <= 0 {
+			maxBody = 4 << 20
+		}
 		// 文件上传/下载端点允许终端用户使用自己的 JWT（Bearer），不能接触业务 HMAC 密钥。
 		// 管理端 API 仍只接受业务方 API Key + HMAC。
-		if (strings.HasPrefix(r.URL.Path, "/api/v1/files/") || r.URL.Path == "/api/v1/metrics/sdk") && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		if userJWTPaths[r.URL.Path] && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			if a.verifier == nil {
 				writeAPIError(w, errs.New(commonv1.Code_CODE_UNAUTHENTICATED, "JWT 鉴权未配置"))
 				return
@@ -90,14 +107,24 @@ func (a *hmacAuth) wrap(next http.Handler) http.Handler {
 				writeAPIError(w, e)
 				return
 			}
+			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 			ctx := context.WithValue(r.Context(), principalContextKey{}, "jwt:"+claims.UID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
-		conf := a.provider.Get().API
-		maxBody := conf.MaxBodyBytes
-		if maxBody <= 0 {
-			maxBody = 4 << 20
+		keyID := r.Header.Get(HeaderAPIKey)
+		tsStr := r.Header.Get(HeaderTimestamp)
+		sig := r.Header.Get(HeaderSignature)
+		nonce := r.Header.Get(HeaderNonce)
+		secret, ok := conf.Keys[keyID]
+		// 先校验认证头再读请求体：无有效凭证的洪峰无需消耗 body 读取带宽与内存。
+		if !ok || secret == "" || keyID == "" || tsStr == "" || sig == "" {
+			writeAPIError(w, errs.New(commonv1.Code_CODE_UNAUTHENTICATED, "缺少或未知的 API 鉴权信息"))
+			return
+		}
+		if len(nonce) > 128 {
+			writeAPIError(w, errs.New(commonv1.Code_CODE_UNAUTHENTICATED, "X-Nonce 长度不能超过 128 字节"))
+			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		body, err := io.ReadAll(r.Body)
@@ -107,16 +134,6 @@ func (a *hmacAuth) wrap(next http.Handler) http.Handler {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-
-		keyID := r.Header.Get(HeaderAPIKey)
-		tsStr := r.Header.Get(HeaderTimestamp)
-		sig := r.Header.Get(HeaderSignature)
-		nonce := r.Header.Get(HeaderNonce)
-		secret, ok := conf.Keys[keyID]
-		if !ok || secret == "" || keyID == "" || tsStr == "" || sig == "" {
-			writeAPIError(w, errs.New(commonv1.Code_CODE_UNAUTHENTICATED, "缺少或未知的 API 鉴权信息"))
-			return
-		}
 		ts, err := strconv.ParseInt(tsStr, 10, 64)
 		if err != nil {
 			writeAPIError(w, errs.New(commonv1.Code_CODE_UNAUTHENTICATED, "X-Timestamp 非法"))
@@ -154,12 +171,21 @@ func (a *hmacAuth) wrap(next http.Handler) http.Handler {
 func (a *hmacAuth) checkNonce(key string, now time.Time, window time.Duration) bool {
 	a.nonceMu.Lock()
 	defer a.nonceMu.Unlock()
-	for k, exp := range a.nonces {
-		if now.After(exp) {
-			delete(a.nonces, k)
-		}
+	// 全表清理按间隔摊销执行（原为每请求 O(N) 全扫，高 QPS 下退化为 O(N²)）；
+	// 命中判断同时核对 exp，保证尚未被清扫的过期条目也不会误拒绝。
+	sweepInterval := window / 2
+	if sweepInterval <= 0 || sweepInterval > time.Minute {
+		sweepInterval = time.Minute
 	}
-	if _, exists := a.nonces[key]; exists {
+	if a.lastSweep.IsZero() || now.Sub(a.lastSweep) >= sweepInterval {
+		for k, exp := range a.nonces {
+			if !now.Before(exp) {
+				delete(a.nonces, k)
+			}
+		}
+		a.lastSweep = now
+	}
+	if exp, exists := a.nonces[key]; exists && now.Before(exp) {
 		return false
 	}
 	a.nonces[key] = now.Add(window)
