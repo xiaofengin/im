@@ -15,6 +15,7 @@ import (
 
 	"github.com/xiaofeng/im/server/internal/api"
 	"github.com/xiaofeng/im/server/internal/discovery"
+	"github.com/xiaofeng/im/server/internal/storage"
 	"github.com/xiaofeng/im/server/internal/store/sqlcgen"
 )
 
@@ -122,11 +123,28 @@ func (r *apiRole) Start(ctx context.Context) error {
 		Directory: dir,
 		Logger:    log,
 	})
+	s3Client, err := storage.NewS3(conf.Upload, nil)
+	if err != nil {
+		_ = lc.Close()
+		_ = db.Close()
+		cleanupNet()
+		return fmt.Errorf("api: 初始化 S3 客户端: %w", err)
+	}
+	ensureCtx, ensureCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	if err := s3Client.EnsureBucket(ensureCtx); err != nil {
+		log.Warn("api: 预创建 S3 bucket 未成功（上传时仍会重试对应操作）", "bucket", conf.Upload.Bucket, "err", err)
+	}
+	ensureCancel()
+
 	mgmt := &api.ManagementHandler{DB: sqlcgen.New(db), Keys: r.deps.Auth, Logic: lc}
+	files := &api.FileHandler{Store: s3Client, Config: provider, Logger: log}
 	srv, err := api.NewServer(api.ServerOptions{
-		Config:      provider,
-		Logic:       lc,
-		ExtraRoutes: mgmt.Register,
+		Config: provider,
+		Logic:  lc,
+		ExtraRoutes: func(mux *http.ServeMux) {
+			mgmt.Register(mux)
+			files.Register(mux)
+		},
 	})
 	if err != nil {
 		_ = lc.Close()

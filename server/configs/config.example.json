@@ -163,6 +163,23 @@
     "request_timeout": "15s",
     "logic_addrs": []
   },
+  "upload": {
+    "endpoint": "http://127.0.0.1:9000",
+    "public_endpoint": "",
+    "access_key": "minioadmin",
+    "secret_key": "minioadmin",
+    "bucket": "im-attachments",
+    "region": "us-east-1",
+    "presign_ttl": "1h",
+    "max_file_bytes": 104857600,
+    "part_size": 8388608,
+    "multipart_threshold": 16777216,
+    "allowed_mimes": [
+      "image/jpeg", "image/png", "image/gif", "image/webp",
+      "audio/*", "video/*", "application/pdf", "application/zip", "text/plain"
+    ],
+    "thumb_max_side": 256
+  },
   "webhook": {
     "subscriptions": [],
     "group_id": "im-webhook",

@@ -2,119 +2,349 @@
   "openapi": "3.0.3",
   "info": {
     "title": "IM Server REST API",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "服务端 REST API（P12）。业务接口使用 API Key + HMAC-SHA256 签名鉴权：请求头 X-API-Key、X-Timestamp（Unix 秒）、X-Signature、可选 X-Nonce。签名串为 method\\nrequestURI\\ntimestamp\\nnonce\\nhex(SHA256(body)) 的 HMAC-SHA256 hex（比较时使用原始 32 字节摘要）。"
   },
   "components": {
     "securitySchemes": {
-      "ApiKeyAuth": { "type": "apiKey", "in": "header", "name": "X-API-Key" }
+      "ApiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key"
+      }
     },
     "schemas": {
       "Error": {
         "type": "object",
-        "properties": { "code": { "type": "integer" }, "msg": { "type": "string" } }
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "msg": {
+            "type": "string"
+          }
+        }
       }
     }
   },
-  "security": [{ "ApiKeyAuth": [] }],
+  "security": [
+    {
+      "ApiKeyAuth": []
+    }
+  ],
   "paths": {
     "/healthz": {
-      "get": { "security": [], "summary": "健康检查", "responses": { "200": { "description": "OK" } } }
+      "get": {
+        "security": [],
+        "summary": "健康检查",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
     },
     "/openapi.json": {
-      "get": { "security": [], "summary": "OpenAPI 规范", "responses": { "200": { "description": "OpenAPI JSON" } } }
+      "get": {
+        "security": [],
+        "summary": "OpenAPI 规范",
+        "responses": {
+          "200": {
+            "description": "OpenAPI JSON"
+          }
+        }
+      }
     },
     "/api/v1/conversations": {
       "post": {
         "summary": "创建会话（type=single 或 group）",
-        "responses": { "200": { "description": "创建成功" }, "400": { "description": "参数错误" }, "401": { "description": "鉴权失败" } }
+        "responses": {
+          "200": {
+            "description": "创建成功"
+          },
+          "400": {
+            "description": "参数错误"
+          },
+          "401": {
+            "description": "鉴权失败"
+          }
+        }
       },
       "get": {
         "summary": "按 uid 增量查询会话列表（query: uid, since_ts, cursor, limit）",
-        "responses": { "200": { "description": "会话列表" } }
+        "responses": {
+          "200": {
+            "description": "会话列表"
+          }
+        }
       }
     },
     "/api/v1/conversations/{cid}": {
       "get": {
         "summary": "查询会话详情",
-        "parameters": [{ "name": "cid", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "会话详情" }, "404": { "description": "会话不存在 30001" } }
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "会话详情"
+          },
+          "404": {
+            "description": "会话不存在 30001"
+          }
+        }
       }
     },
     "/api/v1/conversations/{cid}/messages": {
       "get": {
         "summary": "查询会话消息（query: anchor_seq, direction=before|after, limit, operator_uid）",
-        "parameters": [{ "name": "cid", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "消息列表" } }
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "消息列表"
+          }
+        }
       }
     },
     "/api/v1/tokens": {
       "post": {
         "summary": "签发用户 token（body: uid, role=user|admin, ttl_sec）；用户不存在时自动建档",
-        "responses": { "200": { "description": "返回 token / expires_at / token_version" } }
+        "responses": {
+          "200": {
+            "description": "返回 token / expires_at / token_version"
+          }
+        }
       }
     },
     "/api/v1/users": {
       "post": {
         "summary": "批量导入/更新用户（body: users[1..100] {uid, nickname, avatar, extra}）",
-        "responses": { "200": { "description": "导入成功" } }
+        "responses": {
+          "200": {
+            "description": "导入成功"
+          }
+        }
       }
     },
     "/api/v1/users/{uid}": {
       "get": {
         "summary": "查询用户资料与状态",
-        "parameters": [{ "name": "uid", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "用户资料" }, "404": { "description": "用户不存在 30011" } }
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "用户资料"
+          },
+          "404": {
+            "description": "用户不存在 30011"
+          }
+        }
       },
       "put": {
         "summary": "更新用户资料（body: nickname, avatar, extra）",
-        "parameters": [{ "name": "uid", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "更新后的用户" } }
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "更新后的用户"
+          }
+        }
       }
     },
     "/api/v1/users/{uid}/status": {
       "post": {
         "summary": "设置用户状态（status: 1=正常 2=禁用）",
-        "parameters": [{ "name": "uid", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "更新后的用户" } }
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "更新后的用户"
+          }
+        }
       }
     },
     "/api/v1/users/{uid}/revoke-tokens": {
       "post": {
         "summary": "token_version +1，使该用户旧 token 全部失效",
-        "parameters": [{ "name": "uid", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "新的 token_version" } }
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "新的 token_version"
+          }
+        }
       }
     },
     "/api/v1/messages": {
       "post": {
         "summary": "代发消息（from_uid, cid 或 to_uid, type=text|system|..., text/title 或 content base64, client_msg_id）",
-        "responses": { "200": { "description": "SendMsgResp" }, "404": { "description": "会话未创建 30001" } }
+        "responses": {
+          "200": {
+            "description": "SendMsgResp"
+          },
+          "404": {
+            "description": "会话未创建 30001"
+          }
+        }
       }
     },
     "/api/v1/groups": {
       "post": {
         "summary": "建群（owner_uid, name, avatar, notice, member_uids, create_req_id）",
-        "responses": { "200": { "description": "创建的会话" } }
+        "responses": {
+          "200": {
+            "description": "创建的会话"
+          }
+        }
       }
     },
     "/api/v1/groups/{cid}": {
       "get": {
         "summary": "查询群详情（query: operator_uid 可选）",
-        "parameters": [{ "name": "cid", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "GroupInfo" } }
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "GroupInfo"
+          }
+        }
       }
     },
     "/api/v1/groups/{cid}/members": {
       "get": {
         "summary": "分页查询群成员（query: cursor, limit）",
-        "parameters": [{ "name": "cid", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "成员列表" } }
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成员列表"
+          }
+        }
       },
       "post": {
         "summary": "管理群成员（body: action=add|remove, uids[], operator_uid 可选）",
-        "parameters": [{ "name": "cid", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "操作结果" } }
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作结果"
+          }
+        }
+      }
+    },
+    "/api/v1/files/uploads": {
+      "post": {
+        "summary": "申请文件预签名上传（body: filename, mime, size）；小于 multipart_threshold 返回 upload_mode=put 与 put_url，否则初始化 S3 分片并返回 upload_id 与前 100 个分片 URL",
+        "responses": {
+          "200": {
+            "description": "预签名上传信息"
+          },
+          "400": {
+            "description": "类型/大小/文件名非法"
+          }
+        }
+      }
+    },
+    "/api/v1/files/parts": {
+      "post": {
+        "summary": "断点续传查询分片状态（body: key, upload_id, size 或 part_numbers），返回 S3 已上传分片 uploaded_parts 与缺失分片预签名 URL parts",
+        "responses": {
+          "200": {
+            "description": "分片进度与待传分片 URL"
+          }
+        }
+      }
+    },
+    "/api/v1/files/complete": {
+      "post": {
+        "summary": "完成上传（body: key, upload_id 可选, parts[{part_number,etag}] 可选）合并分片；对图片自动生成 JPEG 缩略图并返回 url 与 thumb_url",
+        "responses": {
+          "200": {
+            "description": "下载 URL 与缩略图 URL"
+          }
+        }
+      }
+    },
+    "/api/v1/files/abort": {
+      "post": {
+        "summary": "中止未完成的分片上传（body: key, upload_id）",
+        "responses": {
+          "200": {
+            "description": "已中止"
+          }
+        }
       }
     }
   }

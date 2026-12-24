@@ -77,6 +77,31 @@ type Config struct {
 	API APIConfig `json:"api"`
 	// Webhook 是 Webhook 分发角色配置（P12-3）。
 	Webhook WebhookConfig `json:"webhook"`
+	// Upload 是文件上传预签名与缩略图配置（P12-4）。
+	Upload UploadConfig `json:"upload"`
+}
+
+// UploadConfig 是对象存储与文件上传配置（兼容 S3 / MinIO / OSS S3 接口）。
+type UploadConfig struct {
+	// Endpoint 是服务端访问 S3 的内部地址，默认 http://127.0.0.1:9000。
+	Endpoint string `json:"endpoint"`
+	// PublicEndpoint 是客户端预签名 URL 可访问的外部地址；为空时与 Endpoint 相同。
+	PublicEndpoint string   `json:"public_endpoint"`
+	AccessKey      string   `json:"access_key"`
+	SecretKey      string   `json:"secret_key"`
+	Bucket         string   `json:"bucket"`      // 默认 im-attachments
+	Region         string   `json:"region"`      // 默认 us-east-1（MinIO 默认区域）
+	PresignTTL     Duration `json:"presign_ttl"` // 预签名 URL 有效期，默认 1h
+	// MaxFileBytes 是单文件大小上限，默认 100MiB。
+	MaxFileBytes int64 `json:"max_file_bytes"`
+	// PartSize 是分片大小（默认 8MiB，S3 非末片最小要求 5MiB）。
+	PartSize int64 `json:"part_size"`
+	// MultipartThreshold 达到该字节数改用分片上传（默认 16MiB）。
+	MultipartThreshold int64 `json:"multipart_threshold"`
+	// AllowedMIMEs 是允许的 MIME 白名单，支持精确匹配与 `type/*` 前缀通配。
+	AllowedMIMEs []string `json:"allowed_mimes"`
+	// ThumbMaxSide 是图片缩略图最长边像素，默认 256。
+	ThumbMaxSide int `json:"thumb_max_side"`
 }
 
 // WebhookSubscription 是一个业务方回调订阅配置（热更新生效）。
@@ -560,6 +585,22 @@ func Default() *Config {
 				ReadReceipts:      false,
 			},
 		},
+		Upload: UploadConfig{
+			Endpoint:           "http://127.0.0.1:9000",
+			AccessKey:          "minioadmin",
+			SecretKey:          "minioadmin",
+			Bucket:             "im-attachments",
+			Region:             "us-east-1",
+			PresignTTL:         Duration(time.Hour),
+			MaxFileBytes:       100 << 20,
+			PartSize:           8 << 20,
+			MultipartThreshold: 16 << 20,
+			AllowedMIMEs: []string{
+				"image/jpeg", "image/png", "image/gif", "image/webp",
+				"audio/*", "video/*", "application/pdf", "application/zip", "text/plain",
+			},
+			ThumbMaxSide: 256,
+		},
 		Webhook: WebhookConfig{
 			GroupID:     "im-webhook",
 			MaxAttempts: 6,
@@ -850,6 +891,22 @@ func (c *Config) Validate() error {
 	}
 	if c.Webhook.Timeout <= 0 || c.Webhook.Workers < 1 || c.Webhook.QueueSize < 1 {
 		errs = append(errs, "webhook.timeout/workers/queue_size 必须大于 0")
+	}
+	uEndpoint, epErr := url.Parse(c.Upload.Endpoint)
+	if epErr != nil || uEndpoint.Host == "" || (uEndpoint.Scheme != "http" && uEndpoint.Scheme != "https") {
+		errs = append(errs, "upload.endpoint 必须是有效的 HTTP(S) 地址")
+	}
+	if c.Upload.Bucket == "" || c.Upload.AccessKey == "" || c.Upload.SecretKey == "" || c.Upload.Region == "" {
+		errs = append(errs, "upload.bucket/access_key/secret_key/region 不能为空")
+	}
+	if c.Upload.PresignTTL <= 0 || c.Upload.MaxFileBytes <= 0 || c.Upload.ThumbMaxSide <= 0 {
+		errs = append(errs, "upload.presign_ttl/max_file_bytes/thumb_max_side 必须大于 0")
+	}
+	if c.Upload.PartSize < 5<<20 {
+		errs = append(errs, "upload.part_size 必须不小于 5MiB（S3 分片最小限制）")
+	}
+	if len(c.Upload.AllowedMIMEs) == 0 {
+		errs = append(errs, "upload.allowed_mimes 不能为空")
 	}
 	seenSubs := map[string]bool{}
 	for i, sub := range c.Webhook.Subscriptions {
