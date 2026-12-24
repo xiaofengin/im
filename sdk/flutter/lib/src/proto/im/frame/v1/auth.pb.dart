@@ -447,6 +447,63 @@ class KickNotify extends $pb.GeneratedMessage {
   void clearAt() => $_clearField(4);
 }
 
+class PingReq extends $pb.GeneratedMessage {
+  factory PingReq({
+    $core.bool? background,
+  }) {
+    final result = PingReq._();
+    if (background != null) result.background = background;
+    return result;
+  }
+
+  PingReq._();
+
+  factory PingReq.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PingReq()..mergeFromBuffer(data, registry);
+  factory PingReq.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PingReq()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'PingReq',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'im.frame.v1'),
+      createEmptyInstance: PingReq.$_createMessage)
+    ..aOB(1, _omitFieldNames ? '' : 'background')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PingReq clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PingReq copyWith(void Function(PingReq) updates) =>
+      super.copyWith((message) => updates(message as PingReq)) as PingReq;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use PingReq() / PingReq.new instead')
+  static PingReq create() => PingReq._();
+  static $pb.GeneratedMessage $_createMessage() => PingReq._();
+  @$core.override
+  PingReq createEmptyInstance() => PingReq._();
+  @$core.pragma('dart2js:noInline')
+  static PingReq getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<PingReq>(PingReq.$_createMessage);
+  static PingReq? _defaultInstance;
+
+  /// true 表示 App 当前处于后台（用于服务端离线推送判断，含 iOS 后台）；false 前台。
+  /// 使用 optional 保留字段存在性：显式 foreground（false）也有非空编码，不会与普通空 body 心跳混淆。
+  @$pb.TagNumber(1)
+  $core.bool get background => $_getBF(0);
+  @$pb.TagNumber(1)
+  set background($core.bool value) => $_setBool(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasBackground() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearBackground() => $_clearField(1);
+}
+
 class LogoutReq extends $pb.GeneratedMessage {
   factory LogoutReq() => LogoutReq._();
 

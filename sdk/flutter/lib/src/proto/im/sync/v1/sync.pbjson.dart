@@ -187,6 +187,7 @@ const GetMessagesResp$json = {
     },
     {'1': 'has_more', '3': 2, '4': 1, '5': 8, '10': 'hasMore'},
     {'1': 'start_seq', '3': 3, '4': 1, '5': 4, '10': 'startSeq'},
+    {'1': 'expired', '3': 4, '4': 1, '5': 8, '10': 'expired'},
   ],
 };
 
@@ -194,4 +195,4 @@ const GetMessagesResp$json = {
 final $typed_data.Uint8List getMessagesRespDescriptor = $convert.base64Decode(
     'Cg9HZXRNZXNzYWdlc1Jlc3ASMgoIbWVzc2FnZXMYASADKAsyFi5pbS5tZXNzYWdlLnYxLk1lc3'
     'NhZ2VSCG1lc3NhZ2VzEhkKCGhhc19tb3JlGAIgASgIUgdoYXNNb3JlEhsKCXN0YXJ0X3NlcRgD'
-    'IAEoBFIIc3RhcnRTZXE=');
+    'IAEoBFIIc3RhcnRTZXESGAoHZXhwaXJlZBgEIAEoCFIHZXhwaXJlZA==');

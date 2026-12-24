@@ -98,14 +98,19 @@ func (c *Client) GetMessagesLocal(reqPB []byte, cb Callback) {
 		return
 	}
 	go func() {
+		dir := directionString(req.Direction)
 		messages, err := c.business.GetMessagesLocal(context.Background(), client.GetMessagesReq{
-			CID: req.Cid, AnchorSeq: req.AnchorSeq, Direction: directionString(req.Direction), Limit: int(req.Limit),
+			CID: req.Cid, AnchorSeq: req.AnchorSeq, Direction: dir, Limit: int(req.Limit),
 		})
 		if err != nil {
 			failRPC(cb, 1001, err)
 			return
 		}
-		success(cb, &syncv1.GetMessagesResp{Messages: toProtoMessages(messages)})
+		resp := &syncv1.GetMessagesResp{Messages: toProtoMessages(messages)}
+		if dir == "BEFORE" {
+			resp.Expired = c.localRetentionExpired(req.Cid, req.AnchorSeq, messages)
+		}
+		success(cb, resp)
 	}()
 }
 
@@ -337,6 +342,37 @@ func (c *Client) SearchLocal(reqPB []byte, cb Callback) {
 		}
 		success(cb, &syncv1.GetMessagesResp{Messages: toProtoMessages(messages)})
 	}()
+}
+
+// localRetentionExpired 判断本地历史是否已加载到服务端保留边界 min_seq 且本地无更早缓存消息。
+func (c *Client) localRetentionExpired(cid string, anchorSeq uint64, page []store.Message) bool {
+	st, err := c.localStore()
+	if err != nil {
+		return false
+	}
+	ctx := context.Background()
+	conv, err := st.GetConversation(ctx, cid)
+	if err != nil || conv == nil {
+		return false
+	}
+	// StartSeq 必须真正代表服务端保留截断（而非用户自身 clear_seq）且 >1 才表示有更早消息被过期
+	if conv.StartSeq <= 1 || conv.StartSeq <= conv.ClearSeq+1 {
+		return false
+	}
+	earlier, err := st.PageMessages(ctx, cid, conv.StartSeq, "BEFORE", 1)
+	if err != nil || len(earlier) > 0 {
+		return false
+	}
+	if len(page) == 0 {
+		return true
+	}
+	var minSeq uint64 = ^uint64(0)
+	for _, m := range page {
+		if m.Seq > 0 && m.Seq < minSeq {
+			minSeq = m.Seq
+		}
+	}
+	return minSeq <= conv.StartSeq || (anchorSeq > 0 && anchorSeq <= conv.StartSeq)
 }
 
 func (c *Client) localStore() (*store.Store, error) {

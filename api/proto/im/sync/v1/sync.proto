@@ -87,4 +87,6 @@ message GetMessagesResp {
   repeated .im.message.v1.Message messages = 1;
   bool has_more = 2;
   uint64 start_seq = 3;  // 本人可见起点（加载到此处停止）
+  // 向上翻页时已触及服务端保留边界且更早消息已被保留期清理，UI 提示「更早的消息已过期」。
+  bool expired = 4;
 }

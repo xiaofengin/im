@@ -124,6 +124,30 @@ final $typed_data.Uint8List kickNotifyDescriptor = $convert.base64Decode(
     'gOMhYuaW0uY29tbW9uLnYxLlBsYXRmb3JtUgpieVBsYXRmb3JtEiQKDmJ5X2RldmljZV9uYW1l'
     'GAMgASgJUgxieURldmljZU5hbWUSDgoCYXQYBCABKANSAmF0');
 
+@$core.Deprecated('Use pingReqDescriptor instead')
+const PingReq$json = {
+  '1': 'PingReq',
+  '2': [
+    {
+      '1': 'background',
+      '3': 1,
+      '4': 1,
+      '5': 8,
+      '9': 0,
+      '10': 'background',
+      '17': true
+    },
+  ],
+  '8': [
+    {'1': '_background'},
+  ],
+};
+
+/// Descriptor for `PingReq`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List pingReqDescriptor = $convert.base64Decode(
+    'CgdQaW5nUmVxEiMKCmJhY2tncm91bmQYASABKAhIAFIKYmFja2dyb3VuZIgBAUINCgtfYmFja2'
+    'dyb3VuZA==');
+
 @$core.Deprecated('Use logoutReqDescriptor instead')
 const LogoutReq$json = {
   '1': 'LogoutReq',

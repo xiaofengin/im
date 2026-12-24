@@ -660,11 +660,13 @@ class GetMessagesResp extends $pb.GeneratedMessage {
     $core.Iterable<$2.Message>? messages,
     $core.bool? hasMore,
     $fixnum.Int64? startSeq,
+    $core.bool? expired,
   }) {
     final result = GetMessagesResp._();
     if (messages != null) result.messages.addAll(messages);
     if (hasMore != null) result.hasMore = hasMore;
     if (startSeq != null) result.startSeq = startSeq;
+    if (expired != null) result.expired = expired;
     return result;
   }
 
@@ -687,6 +689,7 @@ class GetMessagesResp extends $pb.GeneratedMessage {
     ..a<$fixnum.Int64>(
         3, _omitFieldNames ? '' : 'startSeq', $pb.PbFieldType.OU6,
         defaultOrMaker: $fixnum.Int64.ZERO)
+    ..aOB(4, _omitFieldNames ? '' : 'expired')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -731,6 +734,16 @@ class GetMessagesResp extends $pb.GeneratedMessage {
   $core.bool hasStartSeq() => $_has(2);
   @$pb.TagNumber(3)
   void clearStartSeq() => $_clearField(3);
+
+  /// 向上翻页时已触及服务端保留边界且更早消息已被保留期清理，UI 提示「更早的消息已过期」。
+  @$pb.TagNumber(4)
+  $core.bool get expired => $_getBF(3);
+  @$pb.TagNumber(4)
+  set expired($core.bool value) => $_setBool(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasExpired() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearExpired() => $_clearField(4);
 }
 
 const $core.bool _omitFieldNames =

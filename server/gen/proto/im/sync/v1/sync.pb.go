@@ -543,10 +543,12 @@ func (x *GetMessagesReq) GetLimit() uint32 {
 }
 
 type GetMessagesResp struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Messages      []*v12.Message         `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
-	HasMore       bool                   `protobuf:"varint,2,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
-	StartSeq      uint64                 `protobuf:"varint,3,opt,name=start_seq,json=startSeq,proto3" json:"start_seq,omitempty"` // 本人可见起点（加载到此处停止）
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Messages []*v12.Message         `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
+	HasMore  bool                   `protobuf:"varint,2,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
+	StartSeq uint64                 `protobuf:"varint,3,opt,name=start_seq,json=startSeq,proto3" json:"start_seq,omitempty"` // 本人可见起点（加载到此处停止）
+	// 向上翻页时已触及服务端保留边界且更早消息已被保留期清理，UI 提示「更早的消息已过期」。
+	Expired       bool `protobuf:"varint,4,opt,name=expired,proto3" json:"expired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -602,6 +604,13 @@ func (x *GetMessagesResp) GetStartSeq() uint64 {
 	return 0
 }
 
+func (x *GetMessagesResp) GetExpired() bool {
+	if x != nil {
+		return x.Expired
+	}
+	return false
+}
+
 var File_im_sync_v1_sync_proto protoreflect.FileDescriptor
 
 const file_im_sync_v1_sync_proto_rawDesc = "" +
@@ -641,11 +650,12 @@ const file_im_sync_v1_sync_proto_rawDesc = "" +
 	"\n" +
 	"anchor_seq\x18\x02 \x01(\x04R\tanchorSeq\x127\n" +
 	"\tdirection\x18\x03 \x01(\x0e2\x19.im.sync.v1.PageDirectionR\tdirection\x12\x14\n" +
-	"\x05limit\x18\x04 \x01(\rR\x05limit\"}\n" +
+	"\x05limit\x18\x04 \x01(\rR\x05limit\"\x97\x01\n" +
 	"\x0fGetMessagesResp\x122\n" +
 	"\bmessages\x18\x01 \x03(\v2\x16.im.message.v1.MessageR\bmessages\x12\x19\n" +
 	"\bhas_more\x18\x02 \x01(\bR\ahasMore\x12\x1b\n" +
-	"\tstart_seq\x18\x03 \x01(\x04R\bstartSeq*P\n" +
+	"\tstart_seq\x18\x03 \x01(\x04R\bstartSeq\x12\x18\n" +
+	"\aexpired\x18\x04 \x01(\bR\aexpired*P\n" +
 	"\rPageDirection\x12\x1e\n" +
 	"\x1aPAGE_DIRECTION_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vPAGE_BEFORE\x10\x01\x12\x0e\n" +

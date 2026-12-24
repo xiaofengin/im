@@ -216,17 +216,17 @@ data class IMConversationPage(val conversations: List<IMConversation>, val nextC
     }
 }
 
-data class IMMessagePage(val messages: List<IMMessage>, val hasMore: Boolean, val startSeq: Long) {
+data class IMMessagePage(val messages: List<IMMessage>, val hasMore: Boolean, val startSeq: Long, val expired: Boolean = false) {
     companion object {
         fun fromBytes(data: ByteArray): IMMessagePage {
             val items = mutableListOf<IMMessage>()
-            var more = false; var start = 0L
+            var more = false; var start = 0L; var expired = false
             val r = ProtoReader(data)
             while (true) {
                 val f = r.nextOrNull() ?: break
-                when (f.number) { 1 -> items.add(IMMessage.fromBytes(f.bytes)); 2 -> more = f.varint != 0L; 3 -> start = f.varint }
+                when (f.number) { 1 -> items.add(IMMessage.fromBytes(f.bytes)); 2 -> more = f.varint != 0L; 3 -> start = f.varint; 4 -> expired = f.varint != 0L }
             }
-            return IMMessagePage(items, more, start)
+            return IMMessagePage(items, more, start, expired)
         }
     }
 }

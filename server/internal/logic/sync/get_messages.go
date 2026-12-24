@@ -91,6 +91,9 @@ func (s *Service) GetMessages(ctx context.Context, uid string, req *syncv1.GetMe
 		resp.HasMore = true
 		rows = rows[:limit]
 	}
+	if direction == syncv1.PageDirection_PAGE_BEFORE && ch.MinSeq > 1 && ch.MinSeq > uc.ClearSeq && !resp.HasMore {
+		resp.Expired = true
+	}
 	resp.Messages = make([]*messagev1.Message, 0, len(rows))
 	for i := range rows {
 		resp.Messages = append(resp.Messages, messageFromDB(&rows[i]))

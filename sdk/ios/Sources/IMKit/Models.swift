@@ -347,21 +347,24 @@ public struct IMMessagePage: Equatable {
     public let messages: [IMMessage]
     public let hasMore: Bool
     public let startSeq: UInt64
+    /// 已触及服务端保留边界，更早的消息已过期（UI 提示「更早的消息已过期」）。
+    public let expired: Bool
 
     public init(data: Data) {
         var items: [IMMessage] = []
-        var more = false, start: UInt64 = 0
+        var more = false, start: UInt64 = 0, exp = false
         var r = ProtoReader(data: data)
         while let f = try? r.next() {
             switch (f.number, f.wireType) {
             case (1, 2): items.append(IMMessage(data: f.bytes))
             case (2, 0): more = f.varint != 0
             case (3, 0): start = f.varint
+            case (4, 0): exp = f.varint != 0
             default: break
             }
             if r.isAtEnd { break }
         }
-        self.messages = items; self.hasMore = more; self.startSeq = start
+        self.messages = items; self.hasMore = more; self.startSeq = start; self.expired = exp
     }
 }
 

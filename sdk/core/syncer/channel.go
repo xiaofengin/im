@@ -119,9 +119,14 @@ func (s *Syncer) syncChannelLocked(ctx context.Context, cid string) error {
 			&syncv1.SyncChannelEventsReq{Cid: cid, AfterSeq: after, Limit: 500}, resp); err != nil {
 			return err
 		}
-		if resp.Truncated && resp.StartSeq > 0 && after < resp.StartSeq-1 {
-			after = resp.StartSeq - 1
-			conv.SyncedSeq = after
+		if resp.Truncated && resp.StartSeq > 0 {
+			if conv.StartSeq < resp.StartSeq {
+				conv.StartSeq = resp.StartSeq
+			}
+			if after < resp.StartSeq-1 {
+				after = resp.StartSeq - 1
+				conv.SyncedSeq = after
+			}
 			if err := s.store.UpsertConversation(ctx, conv); err != nil {
 				return err
 			}
