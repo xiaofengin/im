@@ -62,6 +62,7 @@ logs/
 # ---------- 编辑器与系统 ----------
 .idea/
 .vscode/
+xcuserdata/
 *.swp
 .DS_Store
 
