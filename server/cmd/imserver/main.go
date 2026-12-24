@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"syscall"
@@ -29,6 +30,7 @@ import (
 	"github.com/xiaofeng/im/server/pkg/metrics"
 	"github.com/xiaofeng/im/server/pkg/tracing"
 	"github.com/xiaofeng/im/server/pkg/version"
+	"strings"
 )
 
 func main() {
@@ -110,6 +112,27 @@ func run() error {
 	// 指标：Prometheus 拉取 /metrics。
 	metricsShutdown := startMetrics(cfg, log)
 	defer metricsShutdown()
+
+	// 可选本地性能剖析端点：仅当显式设置 IM_PPROF_ADDR（建议 127.0.0.1:端口）时开启，便于压测调优采集 pprof。
+	if pprofAddr := strings.TrimSpace(os.Getenv("IM_PPROF_ADDR")); pprofAddr != "" {
+		pprofMux := http.NewServeMux()
+		pprofMux.HandleFunc("/debug/pprof/", pprof.Index)
+		pprofMux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+		pprofMux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		pprofMux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+		pprofMux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+		pprofSrv := &http.Server{Addr: pprofAddr, Handler: pprofMux, ReadHeaderTimeout: 5 * time.Second}
+		go func() {
+			if err := pprofSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Warn("pprof 调试监听退出", "err", err)
+			}
+		}()
+		defer func() {
+			sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = pprofSrv.Shutdown(sctx)
+			scancel()
+		}()
+	}
 
 	// 链路追踪：OTLP 导出到 Jaeger/Tempo；未启用时为 noop。
 	traceCfg := cfg.Observability.Tracing

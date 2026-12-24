@@ -67,8 +67,9 @@ func SeedGroups(ctx context.Context, db *sql.DB, userPrefix, groupPrefix string,
 		members := groupMemberIndices(g, groupSize, poolSize)
 		_, err := db.ExecContext(ctx, `INSERT INTO channels
 			(cid, type, name, avatar, notice, owner_uid, member_count, max_members, mute_all, invite_mode, status, min_seq, created_at, updated_at)
-			VALUES (?, 2, ?, '', '', ?, ?, 0, 1, 1, 1, 1, ?, ?)
-			ON DUPLICATE KEY UPDATE type = 2, status = 1`, cid, fmt.Sprintf("stress-group-%d", g), userID(userPrefix, members[0]), groupSize, now, now)
+			VALUES (?, 2, ?, '', '', ?, ?, ?, 0, 1, 1, 1, ?, ?)
+			ON DUPLICATE KEY UPDATE type = 2, status = 1, mute_all = 0, member_count = VALUES(member_count), max_members = VALUES(max_members)`,
+			cid, fmt.Sprintf("stress-group-%d", g), userID(userPrefix, members[0]), groupSize, groupSize, now, now)
 		if err != nil {
 			return nil, fmt.Errorf("建群 channel %s: %w", cid, err)
 		}

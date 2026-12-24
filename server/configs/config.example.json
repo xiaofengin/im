@@ -13,8 +13,9 @@
   },
   "mysql": {
     "dsn": "im:im123456@tcp(127.0.0.1:3306)/im?charset=utf8mb4&parseTime=true&loc=Local",
-    "max_open_conns": 50,
-    "max_idle_conns": 10,
+    "max_open_conns": 200,
+    "max_idle_conns": 50,
+    "interpolate_params": true,
     "conn_max_lifetime": "30m",
     "conn_max_idle_time": "5m"
   },

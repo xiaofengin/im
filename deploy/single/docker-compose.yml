@@ -50,7 +50,7 @@ services:
       - --collation-server=utf8mb4_0900_ai_ci
       - --default-time-zone=+08:00
       # 单机承载 3 万在线时，MySQL 连接数主要由 Logic 连接池决定
-      # （默认 max_open_conns=50），1000 留出压测和运维余量
+      # （默认 max_open_conns=200），1000 为多实例池与运维留出余量（按 Logic 实例数累加核算）
       - --max-connections=1000
       # 单机 16G 内存的机器，buffer pool 给 4G 比较合适；
       # 若机器只有 8G，降到 2G

@@ -27,28 +27,34 @@ import (
 )
 
 type Summary struct {
-	Label        string      `json:"label"`
-	TargetConns  int         `json:"target_conns"`
-	OnlinePeak   int64       `json:"online_peak"`
-	OnlineEnd    int64       `json:"online_end"`
-	ConnectTotal int64       `json:"connect_total"`
-	ConnectFails int64       `json:"connect_fails"`
-	Reconnects   int64       `json:"reconnects"`
-	ClosedBy4011 int64       `json:"closed_by_4011"`
-	ClosedBy4010 int64       `json:"closed_by_4010"`
-	ClosedBy4002 int64       `json:"closed_by_4002"`
-	OtherCloses  int64       `json:"other_closes"`
-	AckCount     int64       `json:"ack_ok_total"` // 区间增量见 ack_window 之外的最终汇总
-	MsgsReceived int64       `json:"msgs_received_total"`
-	DurationSec  float64     `json:"duration_sec"`
-	SendRateCfg  float64     `json:"send_rate_cfg"`
-	SendRatio    float64     `json:"send_ratio"`
-	GroupRatio   float64     `json:"group_ratio"`
-	AckRTT       HistSummary `json:"ack_rtt"`
-	E2ELatency   HistSummary `json:"e2e_latency"`
-	ThroughputIn float64     `json:"avg_msgs_per_sec_recv"`
-	NumCPU       int         `json:"num_cpu"`
-	GOMAXPROCS   int         `json:"gomaxprocs"`
+	Label          string           `json:"label"`
+	TargetConns    int              `json:"target_conns"`
+	OnlinePeak     int64            `json:"online_peak"`
+	OnlineEnd      int64            `json:"online_end"`
+	ConnectTotal   int64            `json:"connect_total"`
+	ConnectFails   int64            `json:"connect_fails"`
+	Reconnects     int64            `json:"reconnects"`
+	ClosedBy4011   int64            `json:"closed_by_4011"`
+	ClosedBy4010   int64            `json:"closed_by_4010"`
+	ClosedBy4002   int64            `json:"closed_by_4002"`
+	OtherCloses    int64            `json:"other_closes"`
+	AckCount       int64            `json:"ack_ok_total"` // 区间增量见 ack_window 之外的最终汇总
+	MsgsReceived   int64            `json:"msgs_received_total"`
+	DurationSec    float64          `json:"duration_sec"`
+	SendRateCfg    float64          `json:"send_rate_cfg"`
+	SendRatio      float64          `json:"send_ratio"`
+	GroupRatio     float64          `json:"group_ratio"`
+	AckOKTotal     int64            `json:"ack_ok_count"`
+	AttemptedTotal int64            `json:"attempted_total"`
+	SendBizFail    int64            `json:"send_biz_fail"`
+	SendTimeout    int64            `json:"send_timeout"`
+	SendWriteErr   int64            `json:"send_write_err"`
+	BizErrorCodes  map[string]int64 `json:"biz_error_codes"`
+	AckRTT         HistSummary      `json:"ack_rtt"`
+	E2ELatency     HistSummary      `json:"e2e_latency"`
+	ThroughputIn   float64          `json:"avg_msgs_per_sec_recv"`
+	NumCPU         int              `json:"num_cpu"`
+	GOMAXPROCS     int              `json:"gomaxprocs"`
 }
 
 func main() {
@@ -75,6 +81,7 @@ func main() {
 		autoReconnect = flag.Bool("auto-reconnect", false, "断线后自动重连（支持 4010/4011 服务端延迟提示）")
 		reconnectRate = flag.Int("reconnect-rate", 2000, "自动重连最大并发拨号数（限制风暴客户端侧并发）")
 		dropAt        = flag.Duration("drop-at", 0, "若 >0，在正式测量第 N 秒主动断开全部客户端连接以触发重连风暴")
+		inflight      = flag.Int("inflight", 20000, "最大并发在途发送请求数（流水线背压上限）")
 		statsInterval = flag.Duration("stats-interval", 5*time.Second, "实时统计打印周期")
 		outPath       = flag.String("out", "", "JSON 压测结果输出路径")
 		label         = flag.String("label", "stress-run", "本次压测标签（写入 JSON 摘要）")
@@ -177,6 +184,7 @@ func main() {
 	}
 
 	m := newConnMetrics()
+	m.inflightSem = make(chan struct{}, maxInt(*inflight, 16))
 	// 构造 (dst URL × src IP) 叉乘对并按槽位均匀分配，避免 dst/src 同步步进只覆盖对角线组合
 	srcIPs := []string{""}
 	if strings.TrimSpace(*srcIPsFlag) != "" {
@@ -216,6 +224,23 @@ func main() {
 	}
 	hc := clientsByIP[""]
 	_ = hc
+	// 后台清扫超时未 ACK 的在途项，回收 inflight token
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			for i := range slots {
+				if c := slots[i].Load(); c != nil {
+					c.SweepExpired(15 * time.Second)
+				}
+			}
+		}
+	}()
 
 	// 阶段 1：按 -dial-rate 爬坡建立 N 连接
 	log.Printf("[stress] 开始爬坡建立 %d 连接（rate=%d/s，网关数 %d）...", *conns, *dialRate, len(wsURLs))
@@ -287,30 +312,24 @@ func main() {
 		numWorkers = maxInt(200, minInt(int(float64(*conns)*(*sendRatio)), 4000))
 	}
 	padding := strings.Repeat("x", maxInt(*payloadSize, 0))
+	var sharedTokens *rateTokens
+	if *rate > 0 {
+		sharedTokens = newRateTokens(*rate)
+	}
 	var sendWG sync.WaitGroup
 	for w := 0; w < numWorkers; w++ {
 		sendWG.Add(1)
 		go func(seed int64) {
 			defer sendWG.Done()
 			rng := rand.New(rand.NewSource(seed))
-			var paceC <-chan time.Time
-			var pt *time.Ticker
-			if *rate > 0 {
-				perWorker := (*rate) / float64(numWorkers)
-				interval := time.Duration(float64(time.Second) / perWorker)
-				if interval < time.Microsecond {
-					interval = time.Microsecond
-				}
-				pt = time.NewTicker(interval)
-				defer pt.Stop()
-				paceC = pt.C
-			}
 			for {
-				if paceC != nil {
-					select {
-					case <-measureCtx.Done():
-						return
-					case <-paceC:
+				if sharedTokens != nil {
+					for !sharedTokens.tryTake() {
+						select {
+						case <-measureCtx.Done():
+							return
+						case <-time.After(2 * time.Millisecond):
+						}
 					}
 				} else {
 					select {
@@ -319,12 +338,17 @@ func main() {
 					default:
 					}
 				}
+				select {
+				case m.inflightSem <- struct{}{}:
+				case <-measureCtx.Done():
+					return
+				}
 				c, cid := pickSenderTarget(slots, *conns, poolSize, groupCIDs, singleCIDs, groupMemberIndicesList(*groupCount, *groupSize, poolSize), *groupRatio, rng)
 				if c == nil {
+					<-m.inflightSem
 					continue
 				}
-				_, err := c.SendMsg(measureCtx, cid, "stress-msg "+padding)
-				_ = err // 失败重连由监督循环处理；RTT 仅记录成功 ACK
+				c.SendAsync(cid, "stress-msg "+padding)
 			}
 		}(int64(w + 1))
 	}
@@ -357,10 +381,7 @@ func main() {
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
-		var lastAck int64
-		_ = lastAck
-		prevAck := DeltaSummary(m.ackHist, nil)
-		prevAckCount := prevAck.Count
+		prevAckInt := int64(0)
 		prevRecv := startRecv
 		prevT := time.Now()
 		for {
@@ -375,16 +396,16 @@ func main() {
 				ackSnap := DeltaSummary(m.ackHist, nil)
 				recvNow := m.MsgsReceived.Load()
 				dt := now.Sub(prevT).Seconds()
-				dAck := int64(ackSnap.Count - prevAckCount)
+				ackNow := m.AckOK.Load()
+				dAck := ackNow - prevAckInt
 				dRecv := recvNow - prevRecv
 				log.Printf("[stats] online=%d ack_ok/s=%.0f recv/s=%.0f | RTT p50=%.2fms p99=%.2fms | E2E p50=%.2fms p99=%.2fms | 4011=%d 4010=%d 4002=%d",
 					online, float64(dAck)/dt, float64(dRecv)/dt,
 					ackSnap.P50Ms, ackSnap.P99Ms, DeltaSummary(m.e2eHist, nil).P50Ms, DeltaSummary(m.e2eHist, nil).P99Ms,
 					m.ClosedBy4011.Load(), m.ClosedBy4010.Load(), m.ClosedBy4002.Load())
-				prevAckCount = ackSnap.Count
+				prevAckInt = ackNow
 				prevRecv = recvNow
 				prevT = now
-				lastAck = dAck
 			}
 		}
 	}()
@@ -404,7 +425,10 @@ func main() {
 		OtherCloses: m.OtherCloses.Load(), AckCount: int64(DeltaSummary(m.ackHist, nil).Count),
 		MsgsReceived: m.MsgsReceived.Load() - startRecv, DurationSec: elapsed,
 		SendRateCfg: *rate, SendRatio: *sendRatio, GroupRatio: *groupRatio,
-		AckRTT: DeltaSummary(m.ackHist, nil), E2ELatency: DeltaSummary(m.e2eHist, nil),
+		AckOKTotal: m.AckOK.Load(), AttemptedTotal: m.Attempted.Load(), SendBizFail: m.SendBizFail.Load(),
+		SendTimeout: m.SendTimeout.Load(), SendWriteErr: m.SendWriteErr.Load(),
+		BizErrorCodes: m.bizCodeMap(),
+		AckRTT:        DeltaSummary(m.ackHist, nil), E2ELatency: DeltaSummary(m.e2eHist, nil),
 		ThroughputIn: float64(m.MsgsReceived.Load()-startRecv) / elapsed,
 		NumCPU:       runtime.NumCPU(), GOMAXPROCS: runtime.GOMAXPROCS(0),
 	}
@@ -567,4 +591,54 @@ func groupMemberIndicesList(groupCount, groupSize, poolSize int) [][]int {
 		out[g] = groupMemberIndices(g, groupSize, poolSize)
 	}
 	return out
+}
+
+// rateTokens 是全局共享的原子令牌桶，用于平滑聚合发送速率（避免大量微秒 ticker 抖动）。
+type rateTokens struct {
+	tokens atomic.Int64
+	burst  int64
+}
+
+func newRateTokens(rate float64) *rateTokens {
+	r := &rateTokens{burst: int64(rate*0.1) + 32}
+	r.tokens.Store(r.burst) // 初始允许短暂突发，随后每 10ms 匀速补充
+	go r.refillLoop(rate)
+	return r
+}
+
+func (r *rateTokens) refillLoop(rate float64) {
+	t := time.NewTicker(10 * time.Millisecond)
+	defer t.Stop()
+	frac := 0.0
+	for range t.C {
+		add := rate * 0.01
+		n := int64(add)
+		frac += add - float64(n)
+		if frac >= 1.0 {
+			n++
+			frac -= 1.0
+		}
+		for {
+			cur := r.tokens.Load()
+			next := cur + n
+			if next > r.burst {
+				next = r.burst
+			}
+			if next == cur || r.tokens.CompareAndSwap(cur, next) {
+				break
+			}
+		}
+	}
+}
+
+func (r *rateTokens) tryTake() bool {
+	for {
+		cur := r.tokens.Load()
+		if cur <= 0 {
+			return false
+		}
+		if r.tokens.CompareAndSwap(cur, cur-1) {
+			return true
+		}
+	}
 }

@@ -310,8 +310,12 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err != nil {
 		return fail(err)
 	}
+	fanoutGroup := conf.Logic.FanoutGroup
+	if fanoutGroup == "" {
+		fanoutGroup = "im-fanout-worker"
+	}
 	consumer, err := kafkastore.NewConsumer(kafkastore.ConsumerOptions{
-		Brokers: conf.Kafka.Brokers, GroupID: "im-fanout-worker", Logger: log,
+		Brokers: conf.Kafka.Brokers, GroupID: fanoutGroup, Logger: log, AtEndOnReset: true,
 	})
 	if err != nil {
 		return fail(err)
@@ -532,8 +536,20 @@ func (r *logicRole) Stop(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+func buildMySQLDSN(c config.MySQLConfig) string {
+	dsn := c.DSN
+	if c.InterpolateParams && !strings.Contains(dsn, "interpolateParams=") {
+		if strings.Contains(dsn, "?") {
+			dsn += "&interpolateParams=true"
+		} else {
+			dsn += "?interpolateParams=true"
+		}
+	}
+	return dsn
+}
+
 func openMySQLDB(c config.MySQLConfig) (*sql.DB, error) {
-	db, err := sql.Open("mysql", c.DSN)
+	db, err := sql.Open("mysql", buildMySQLDSN(c))
 	if err != nil {
 		return nil, err
 	}

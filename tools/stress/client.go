@@ -34,8 +34,20 @@ type connMetrics struct {
 	ClosedBy4002  *atomic.Int64
 	OtherCloses   *atomic.Int64
 	MsgsReceived  *atomic.Int64 // 接收到的 message.new 事件条数（含群聊扩散扇出）
+	Attempted     atomic.Int64
+	AckOK         atomic.Int64
+	SendBizFail   atomic.Int64
+	SendTimeout   atomic.Int64
+	SendWriteErr  atomic.Int64
+	bizCodes      sync.Map      // code(int32) -> *atomic.Int64
+	inflightSem   chan struct{} // 非 nil 时，每在途请求持有 1 个 token，ACK/超时归还
 	ackHist       *LatencyHist
 	e2eHist       *LatencyHist
+}
+
+type pendingSend struct {
+	start time.Time
+	done  chan error // 同步调用方专用，异步发送为 nil
 }
 
 func (m *connMetrics) addConnected(delta int64) {
@@ -46,6 +58,15 @@ func (m *connMetrics) addConnected(delta int64) {
 			return
 		}
 	}
+}
+
+func (m *connMetrics) bizCodeMap() map[string]int64 {
+	out := map[string]int64{}
+	m.bizCodes.Range(func(k, v any) bool {
+		out[fmt.Sprint(k)] = v.(*atomic.Int64).Load()
+		return true
+	})
+	return out
 }
 
 func newConnMetrics() *connMetrics {
@@ -65,7 +86,7 @@ type StressConn struct {
 	reqID       atomic.Uint64
 	writeMu     sync.Mutex
 	sendMu      sync.Mutex
-	respCh      chan *framev1.Frame
+	pending     sync.Map // reqID(uint64) -> *pendingSend
 	done        chan struct{}
 	closeStatus int
 	closeReason string
@@ -122,7 +143,7 @@ func dialAuth(ctx context.Context, wsURL, token, uid, devID string, hc *http.Cli
 	ws.SetReadLimit(4 << 20)
 	c := &StressConn{
 		ws: ws, uid: uid, devID: devID,
-		respCh: make(chan *framev1.Frame, 64), done: make(chan struct{}), m: m,
+		done: make(chan struct{}), m: m,
 	}
 	// 鉴权在启动读循环前同步完成
 	body, _ := proto.Marshal(&framev1.AuthReq{
@@ -229,9 +250,28 @@ func (c *StressConn) readLoop() {
 			}
 			continue
 		}
-		select {
-		case c.respCh <- &f:
-		default:
+		if f.ReqId != 0 {
+			if v, ok := c.pending.LoadAndDelete(f.ReqId); ok {
+				ps := v.(*pendingSend)
+				if c.m.inflightSem != nil {
+					<-c.m.inflightSem
+				}
+				if f.Code == 0 {
+					c.m.AckOK.Add(1)
+					c.m.ackHist.Observe(time.Since(ps.start))
+				} else {
+					c.m.SendBizFail.Add(1)
+					v, _ := c.m.bizCodes.LoadOrStore(int32(f.Code), new(atomic.Int64))
+					v.(*atomic.Int64).Add(1)
+				}
+				if ps.done != nil {
+					if f.Code == 0 {
+						ps.done <- nil
+					} else {
+						ps.done <- &sendCodeError{code: f.Code, msg: f.Msg}
+					}
+				}
+			}
 		}
 	}
 }
@@ -243,22 +283,18 @@ func (c *StressConn) Ping() {
 
 func (c *StressConn) Done() <-chan struct{} { return c.done }
 
-// SendMsg 同步发送一条文本消息并等待匹配 req_id 的 ACK，返回 RTT。
-func (c *StressConn) SendMsg(ctx context.Context, cid, text string) (time.Duration, error) {
-	c.sendMu.Lock()
-	defer c.sendMu.Unlock()
+type sendCodeError struct {
+	code int32
+	msg  string
+}
 
-	extra := make([]byte, 16)
-	copy(extra[:8], stressExtraMagic)
-	binary.BigEndian.PutUint64(extra[8:16], uint64(time.Now().UnixMilli()))
-	content, _ := proto.Marshal(&messagev1.TextContent{Text: text, Extra: extra})
-	reqID := c.reqID.Add(1) + 1000 // 与 PING 的 req_id 段错开
-	body, _ := proto.Marshal(&messagev1.SendMsgReq{
-		Cid: cid, Type: messagev1.MsgType_MSG_TEXT, Content: content,
-		ClientMsgId: fmt.Sprintf("stress-%s-%d", c.devID, reqID),
-	})
-	start := time.Now()
-	if err := c.writeFrame(ctx, &framev1.Frame{Cmd: uint32(framev1.Cmd_CMD_SEND_MSG), ReqId: reqID, Body: body}); err != nil {
+func (e *sendCodeError) Error() string { return fmt.Sprintf("SEND_MSG code=%d msg=%s", e.code, e.msg) }
+
+// SendMsg 同步发送一条文本消息并等待匹配 req_id 的 ACK，返回 RTT（用于小规模测试）。
+func (c *StressConn) SendMsg(ctx context.Context, cid, text string) (time.Duration, error) {
+	done := make(chan error, 1)
+	reqID, start, err := c.startSend(cid, text, done)
+	if err != nil {
 		return 0, err
 	}
 	waitCtx := ctx
@@ -267,29 +303,80 @@ func (c *StressConn) SendMsg(ctx context.Context, cid, text string) (time.Durati
 		waitCtx, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 	}
-	for {
-		select {
-		case <-c.done:
-			return 0, errors.New("连接已关闭")
-		case <-waitCtx.Done():
-			return 0, waitCtx.Err()
-		case resp := <-c.respCh:
-			if resp.ReqId != reqID {
-				continue
-			}
-			if resp.Code != 0 {
-				return 0, fmt.Errorf("SEND_MSG code=%d msg=%s", resp.Code, resp.Msg)
-			}
-			rtt := time.Since(start)
-			c.m.ackHist.Observe(rtt)
-			return rtt, nil
-		}
+	select {
+	case err := <-done:
+		return time.Since(start), err
+	case <-c.done:
+		return 0, errors.New("连接已关闭")
+	case <-waitCtx.Done():
+		c.pending.Delete(reqID)
+		return 0, waitCtx.Err()
 	}
+}
+
+func (c *StressConn) startSend(cid, text string, done chan error) (uint64, time.Time, error) {
+	extra := make([]byte, 16)
+	copy(extra[:8], stressExtraMagic)
+	binary.BigEndian.PutUint64(extra[8:16], uint64(time.Now().UnixMilli()))
+	content, _ := proto.Marshal(&messagev1.TextContent{Text: text, Extra: extra})
+	reqID := c.reqID.Add(1) + 1000
+	body, _ := proto.Marshal(&messagev1.SendMsgReq{
+		Cid: cid, Type: messagev1.MsgType_MSG_TEXT, Content: content,
+		ClientMsgId: fmt.Sprintf("stress-%s-%d", c.devID, reqID),
+	})
+	ps := &pendingSend{start: time.Now(), done: done}
+	c.pending.Store(reqID, ps)
+	c.m.Attempted.Add(1)
+	if err := c.writeFrame(context.Background(), &framev1.Frame{Cmd: uint32(framev1.Cmd_CMD_SEND_MSG), ReqId: reqID, Body: body}); err != nil {
+		c.pending.Delete(reqID)
+		if c.m.inflightSem != nil {
+			<-c.m.inflightSem
+		}
+		c.m.SendWriteErr.Add(1)
+		return reqID, ps.start, err
+	}
+	return reqID, ps.start, nil
+}
+
+// SendAsync 发起一条不阻塞等待 RTT 的流水线发送；若超过 inflight 超时时间未收到 ACK，由 SweepExpired 清扫回收。
+func (c *StressConn) SendAsync(cid, text string) {
+	_, _, _ = c.startSend(cid, text, nil)
+}
+
+// SweepExpired 清理超过 maxAge 未收到 ACK 的在途请求并释放 inflight token，返回清理条数。
+func (c *StressConn) SweepExpired(maxAge time.Duration) int {
+	now := time.Now()
+	n := 0
+	c.pending.Range(func(k, v any) bool {
+		ps := v.(*pendingSend)
+		if now.Sub(ps.start) > maxAge {
+			c.pending.Delete(k)
+			if c.m.inflightSem != nil {
+				<-c.m.inflightSem
+			}
+			c.m.SendTimeout.Add(1)
+			n++
+		}
+		return true
+	})
+	return n
 }
 
 func (c *StressConn) finish() {
 	c.closeOnce.Do(func() {
 		close(c.done)
+		// 释放所有未完成 pending 的 inflight token 并唤醒同步等待者，避免连接断开后 token 永久泄漏
+		c.pending.Range(func(k, v any) bool {
+			c.pending.Delete(k)
+			ps := v.(*pendingSend)
+			if c.m.inflightSem != nil {
+				<-c.m.inflightSem
+			}
+			if ps.done != nil {
+				ps.done <- errors.New("连接关闭")
+			}
+			return true
+		})
 		c.m.addConnected(-1)
 		_ = c.ws.CloseNow()
 	})

@@ -228,11 +228,12 @@ type LogConfig struct {
 
 // MySQLConfig 是数据库配置。
 type MySQLConfig struct {
-	DSN             string   `json:"dsn"`
-	MaxOpenConns    int      `json:"max_open_conns"`
-	MaxIdleConns    int      `json:"max_idle_conns"`
-	ConnMaxLifetime Duration `json:"conn_max_lifetime"`
-	ConnMaxIdleTime Duration `json:"conn_max_idle_time"`
+	DSN               string   `json:"dsn"`
+	MaxOpenConns      int      `json:"max_open_conns"`
+	MaxIdleConns      int      `json:"max_idle_conns"`
+	InterpolateParams bool     `json:"interpolate_params"` // DSN 开启 interpolateParams=true 减少 COM_STMT_PREPARE 往返（utf8mb4 下安全）
+	ConnMaxLifetime   Duration `json:"conn_max_lifetime"`
+	ConnMaxIdleTime   Duration `json:"conn_max_idle_time"`
 }
 
 // RedisConfig 是 Redis 配置。单机部署用单实例，集群部署填 ClusterAddrs。
@@ -434,6 +435,8 @@ type LogicConfig struct {
 	// QueueSize 是同一 uid 的待处理请求队列长度上限；满时立即返回 10006。
 	// 默认 256。
 	QueueSize int `json:"queue_size"`
+	// FanoutGroup 是在线投递 Kafka 消费组，默认 "im-fanout-worker"（独立环境/压测可隔离）。
+	FanoutGroup string `json:"fanout_group"`
 	// RateLimit 是发送消息频率限制配置（P7-6）。
 	RateLimit SendRateLimitConfig `json:"rate_limit"`
 }
@@ -557,8 +560,8 @@ func Default() *Config {
 			Output: "stdout",
 		},
 		MySQL: MySQLConfig{
-			MaxOpenConns:    50,
-			MaxIdleConns:    10,
+			MaxOpenConns:    200,
+			MaxIdleConns:    50,
 			ConnMaxLifetime: Duration(30 * time.Minute),
 			ConnMaxIdleTime: Duration(5 * time.Minute),
 		},
@@ -658,6 +661,7 @@ func Default() *Config {
 			},
 		},
 		Logic: LogicConfig{
+			FanoutGroup:    "im-fanout-worker",
 			Listen:         ":9100",
 			RequestTimeout: Duration(10 * time.Second),
 			QueueSize:      256,
