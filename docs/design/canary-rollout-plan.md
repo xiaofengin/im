@@ -64,3 +64,27 @@ P14 的四项任务本质上要求**生产环境、真实用户/内部员工以�
 - 本地预发容器级部署核对已在 P13-8（隔离单机 compose 栈完整 `install.sh` 迁移到 goose version 2、`--roles=all` 启动与健康门禁）与 P13-11（Linux VM `--roles=all` 六角色容器化运行、`--migrate=up` 校验、Prometheus `/metrics` 输出）真实跑通。
 - 新增自动化测试 `server/internal/deploytest` `TestHelmCanaryAndProdExampleRender` 固化校验生产示例 values 与 canary 资源渲染（CI 无 helm 时自动跳过渲染部分、静态 values 校验仍跑）。
 
+---
+
+## 3. P14-2 内部员工灰度方案（外部条件未具备，未执行真实员工灰度）
+
+### 3.1 灰度对象与分发方式
+
+- **人群圈定**：内部技术/产品/运营志愿者 50–200 人，以内部测试租户/邀请码或服务端白名单 uid 段圈定（客户端不暴露普通用户切换入口）。覆盖 iOS（TestFlight 内测包）、Android（内部 APK / 应用商店内部测试轨道）、Flutter 三端；版本号统一指向灰度网关域名（通过客户端构建配置或内网 DNS 指向 K8s `gateway` Service 的灰度 Ingress）。
+- **前置依赖**：推送通道真机验收需业务方先拿到 APNs Key 与国内厂商开发者账号/IM 分类审批（P9-6/P9-10 外部阻塞项）；未拿到厂商账号前内部灰度仅验证 APNs 沙盒/生产（有 Team 权限后）与在线主链路，并在日报中单独标注推送覆盖范围。
+- **场景覆盖矩阵**（对照 PLAN §10 场景清单）：冷启动登录、前后台切换、WiFi↔蜂窝切换与弱网丢包、多端同登与超限踢最早设备、单聊/群聊文本与图片文件（MinIO/S3 预签名上传下载）、撤回/编辑/删除/清空、退群收不到新消息、封禁禁言拦截、长时间离线后同步（含 `truncated` 过期边界提示）、离线推送（免打扰与合并角标、点击通知跳转会话）。
+
+### 3.2 内部灰度关键指标门禁（数据源：P13-6 指标 + Grafana 大盘 `im-overview`）
+
+| 指标 | PromQL / 面板 | 员工灰度目标门禁 | 说明 |
+| --- | --- | --- | --- |
+| 客户端崩溃 | `sum(increase(im_sdk_crashes_total[1h]))` | **0**（每 24h） | 任一非测试脚本触发的崩溃即建 P0/P1 单，阻断晋升 |
+| SDK 连接成功率 | `sum(rate(im_sdk_connect_total{result="ok"}[5m])) / clamp_min(sum(rate(im_sdk_connect_total[5m])),0.001)` | **≥ 99.5%** | 按 `platform` 下钻排除单一端构建故障 |
+| 消息端到端延迟 P99 | `histogram_quantile(0.99, sum by (le)(rate(im_sdk_e2e_latency_seconds_bucket[5m])))` | **< 300ms**（PLAN §1.3 同地域标准） | 对照 PLAN 非功能指标 |
+| 重连恢复 P95/P99 | `histogram_quantile(0.95, sum by (le)(rate(im_sdk_recovery_duration_seconds_bucket[5m])))` | P99 **< 3s**（PLAN §1.3） | 含 4002/4003 不重连逻辑正确性（P11-13） |
+| ACK 超时率 | `sum(rate(im_sdk_ack_timeouts_total[5m])) / clamp_min(sum(rate(im_send_msg_total{result="ok"}[5m])), 0.001)` | **< 0.1%** | 辅助观察重发率 `im_sdk_send_retries_total` |
+| Logic 内部错误率 | `sum(rate(im_logic_requests_total{result="error"}[5m])) / clamp_min(sum(rate(im_logic_requests_total[5m])),0.001)` | **< 0.5%**（低于告警线 1%） | 内部灰度流量低，判门禁同时看绝对错误日志量 |
+| 离线推送成功率 | `im_push_total{result="success"}` 占比 | **≥ 95%** | 排除 `invalid_token` 清理干扰看单通道 `failed` |
+
+日常机制：每日固定时段值班同学检查大盘并导出 24h 报表；员工反馈按 P0（消息丢失/串号/崩溃/数据错误，立即停灰并回滚）/P1（核心功能不可用或大面积推送不到，24h 内修复重发灰度包）/P2（体验问题，下一迭代）分级，工单闭环后才允许进入放量阶段。
+
