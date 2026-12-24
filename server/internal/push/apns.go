@@ -34,9 +34,10 @@ type apnsPayload struct {
 }
 
 type apnsFields struct {
-	Alert apnsAlert `json:"alert"`
-	Badge int64     `json:"badge"`
-	Sound string    `json:"sound"`
+	Alert            *apnsAlert `json:"alert,omitempty"`
+	Badge            int64      `json:"badge"`
+	Sound            string     `json:"sound,omitempty"`
+	ContentAvailable int        `json:"content-available,omitempty"`
 }
 
 type apnsAlert struct {
@@ -149,12 +150,17 @@ func (s *APNsSender) Send(ctx context.Context, target DevicePushTarget) error {
 	if err != nil {
 		return &ChannelError{Provider: "apns", Kind: ErrKindRetryable, Err: err}
 	}
+	fields := apnsFields{Badge: target.Badge}
+	pushType, priority := "alert", "10"
+	if target.Silent {
+		fields.ContentAvailable = 1
+		pushType, priority = "background", "5"
+	} else {
+		fields.Alert = &apnsAlert{Title: target.Title, Body: target.Body}
+		fields.Sound = "default"
+	}
 	payload := apnsPayload{
-		APS: apnsFields{
-			Alert: apnsAlert{Title: target.Title, Body: target.Body},
-			Badge: target.Badge,
-			Sound: "default",
-		},
+		APS: fields,
 		CID: target.CID,
 		Seq: target.Seq,
 	}
@@ -169,8 +175,8 @@ func (s *APNsSender) Send(ctx context.Context, target DevicePushTarget) error {
 	}
 	req.Header.Set("Authorization", "bearer "+jwt)
 	req.Header.Set("apns-topic", s.cfg.Topic)
-	req.Header.Set("apns-push-type", "alert")
-	req.Header.Set("apns-priority", "10")
+	req.Header.Set("apns-push-type", pushType)
+	req.Header.Set("apns-priority", priority)
 	if target.CollapseID != "" {
 		req.Header.Set("apns-collapse-id", target.CollapseID)
 	}

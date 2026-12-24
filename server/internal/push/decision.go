@@ -60,6 +60,8 @@ type DevicePushTarget struct {
 	Badge       int64
 	CollapseID  string
 	HideContent bool
+	// Silent 为 true 时表示纯角标刷新（无 alert 弹窗、无声音），仅 APNs/FCM 下发。
+	Silent bool
 }
 
 // ResolvePrivacyMode 计算收件人最终隐私模式：用户显式设置 / extra JSON 覆盖优先于全局模式。

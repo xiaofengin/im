@@ -38,7 +38,7 @@ type fcmMessageBody struct {
 
 type fcmMessage struct {
 	Token        string            `json:"token"`
-	Notification map[string]string `json:"notification"`
+	Notification map[string]string `json:"notification,omitempty"`
 	Data         map[string]string `json:"data"`
 	Android      map[string]any    `json:"android"`
 	APNS         map[string]any    `json:"apns"`
@@ -197,18 +197,24 @@ func (s *FCMSender) Send(ctx context.Context, target DevicePushTarget) error {
 	if target.CollapseID != "" {
 		androidNotif["tag"] = target.CollapseID
 	}
+	dataMap := map[string]string{
+		"cid":   target.CID,
+		"seq":   fmt.Sprintf("%d", target.Seq),
+		"badge": fmt.Sprintf("%d", target.Badge),
+	}
+	androidBlock := map[string]any{"priority": "HIGH"}
+	var notif map[string]string
+	if target.Silent {
+		dataMap["silent"] = "1"
+	} else {
+		notif = map[string]string{"title": target.Title, "body": target.Body}
+		androidBlock["notification"] = androidNotif
+	}
 	msg := fcmMessage{
 		Token:        target.Device.Token,
-		Notification: map[string]string{"title": target.Title, "body": target.Body},
-		Data: map[string]string{
-			"cid":   target.CID,
-			"seq":   fmt.Sprintf("%d", target.Seq),
-			"badge": fmt.Sprintf("%d", target.Badge),
-		},
-		Android: map[string]any{
-			"priority":     "HIGH",
-			"notification": androidNotif,
-		},
+		Notification: notif,
+		Data:         dataMap,
+		Android:      androidBlock,
 		APNS: map[string]any{
 			"payload": map[string]any{
 				"aps": map[string]any{"badge": target.Badge, "sound": "default"},

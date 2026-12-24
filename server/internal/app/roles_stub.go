@@ -5,15 +5,8 @@ import (
 	"log/slog"
 )
 
-// P0 阶段只搭骨架：六个角色都能被 --roles 选中、启动、优雅停止，
-// 但不做实际工作。真正的实现按 PLAN §9 的阶段替换对应构造函数：
-//
-//	NewGatewayRole  → P2
-//	NewLogicRole    → P3
-//	NewPushRole     → P9
-//	NewJanitorRole  → P10
-//
-// 替换时保持函数签名不变，main.go 与 Runner 不需要改动。
+// P0 阶段只搭骨架：六个角色都能被 --roles 选中、启动、优雅停止。
+// 当前仅剩 janitor 为空壳（P10 替换），其余角色已在对应阶段替换为真实实现。
 
 // stubRole 是占位角色：启动后只维持运行状态，收到取消信号即退出。
 type stubRole struct {
@@ -54,11 +47,6 @@ func (r *stubRole) Stop(ctx context.Context) error {
 		return ctx.Err()
 	}
 	return nil
-}
-
-// NewPushRole 构造离线推送角色，P9 实现。
-func NewPushRole(deps Deps) (Role, error) {
-	return newStubRole("push", deps, "P9"), nil
 }
 
 // NewWebhookRole 构造 Webhook 分发角色（P12-3 实现见 webhook_role.go）。

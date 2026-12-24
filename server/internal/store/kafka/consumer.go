@@ -38,6 +38,8 @@ type ConsumerOptions struct {
 	GroupID string
 	Topic   string
 	Logger  *slog.Logger
+	// AtEndOnReset 在消费组无已提交 offset 时从最新位置开始消费（适合离线推送避免首次上线重放历史消息）。
+	AtEndOnReset bool
 }
 
 type Consumer struct {
@@ -58,10 +60,14 @@ func NewConsumer(opts ConsumerOptions) (*Consumer, error) {
 	if topic == "" {
 		topic = TopicChannelEvents
 	}
-	client, err := kgo.NewClient(
+	kopts := []kgo.Opt{
 		kgo.SeedBrokers(opts.Brokers...), kgo.ConsumerGroup(groupID), kgo.ConsumeTopics(topic),
 		kgo.ClientID("imserver-fanout-worker"),
-	)
+	}
+	if opts.AtEndOnReset {
+		kopts = append(kopts, kgo.ConsumeResetOffset(kgo.NewOffset().AtEnd()))
+	}
+	client, err := kgo.NewClient(kopts...)
 	if err != nil {
 		return nil, fmt.Errorf("kafka: 创建消费者: %w", err)
 	}
@@ -73,6 +79,16 @@ func NewConsumer(opts ConsumerOptions) (*Consumer, error) {
 }
 
 func (c *Consumer) Run(ctx context.Context, handle func(context.Context, *eventv1.Event) error) error {
+	if handle == nil {
+		return errors.New("kafka: 事件处理器不能为空")
+	}
+	return c.RunWithKey(ctx, func(ctx context.Context, _ string, ev *eventv1.Event) error {
+		return handle(ctx, ev)
+	})
+}
+
+// RunWithKey 与 Run 相同，但把 Kafka record key 一并传给处理器（如 im.user.events 的 key 为目标 uid）。
+func (c *Consumer) RunWithKey(ctx context.Context, handle func(context.Context, string, *eventv1.Event) error) error {
 	if c == nil || c.client == nil {
 		return errors.New("kafka: Consumer 未初始化")
 	}
@@ -94,7 +110,7 @@ func (c *Consumer) Run(ctx context.Context, handle func(context.Context, *eventv
 				c.client.MarkCommitRecords(record)
 				continue
 			}
-			if err := handle(ctx, &event); err != nil {
+			if err := handle(ctx, string(record.Key), &event); err != nil {
 				return fmt.Errorf("kafka: 处理事件 %s/%s: %w", event.GetCid(), event.GetType(), err)
 			}
 			c.client.MarkCommitRecords(record)
