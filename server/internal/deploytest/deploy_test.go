@@ -239,3 +239,66 @@ func TestHelmChartStructureAndRender(t *testing.T) {
 		t.Fatalf("helm package did not produce tgz: %v", pkgs)
 	}
 }
+
+func TestHelmProdExampleRender(t *testing.T) {
+	root := repoRoot(t)
+	chartDir := filepath.Join(root, "deploy", "helm", "imserver")
+	helmBin := os.Getenv("HELM_BIN")
+	if helmBin == "" {
+		helmBin, _ = exec.LookPath("helm")
+	}
+	if helmBin == "" {
+		t.Skip("helm binary not in PATH")
+	}
+
+	priv := filepath.Join(root, "deploy", "dev", "keys", "jwt_private.pem")
+	pub := filepath.Join(root, "deploy", "dev", "keys", "jwt_public.pem")
+	prodVals := filepath.Join(chartDir, "values-prod.example.yaml")
+
+	runCmd(t, root, helmBin, "lint", chartDir, "-f", prodVals,
+		"--set-file", "jwt.privateKey="+priv, "--set-file", "jwt.publicKey="+pub)
+
+	rendered := runCmd(t, root, helmBin, "template", "im", chartDir, "--namespace", "im-prod",
+		"-f", prodVals, "--set", "canary.enabled=false")
+
+	dec := yaml.NewDecoder(bytes.NewReader(rendered))
+	sawGatewayPDBMin := false
+	var cfgJSON string
+	for {
+		var doc map[string]any
+		err := dec.Decode(&doc)
+		if err != nil {
+			break
+		}
+		if doc == nil || doc["kind"] == nil {
+			continue
+		}
+		meta := doc["metadata"].(map[string]any)
+		switch doc["kind"].(string) {
+		case "ConfigMap":
+			cfgJSON = doc["data"].(map[string]any)["config.json"].(string)
+		case "PodDisruptionBudget":
+			if meta["name"].(string) == "im-imserver-gateway" {
+				spec := doc["spec"].(map[string]any)
+				if spec["minAvailable"] != nil {
+					sawGatewayPDBMin = true
+				}
+			}
+		}
+	}
+	if !sawGatewayPDBMin {
+		t.Error("prod example gateway PDB should render minAvailable")
+	}
+	cfgFile := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfgFile, []byte(cfgJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+	store, err := config.LoadStore(cfgFile, slog.Default())
+	if err != nil {
+		t.Fatalf("prod example config.json failed LoadStore: %v", err)
+	}
+	defer store.Close()
+	if err := store.Get().Validate(); err != nil {
+		t.Fatalf("prod example config.json failed Validate: %v", err)
+	}
+}

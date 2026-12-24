@@ -1,0 +1,66 @@
+# P14 灰度上线方案、生产配置核对与回滚预案演练报告
+
+编写日期：2026-12-24。适用版本：当前 `main`（`server/vX.Y.Z` 语义化 tag 发布线）。
+
+## 0. 执行边界与真实完成度声明（绝不伪造通过）
+
+P14 的四项任务本质上要求**生产环境、真实用户/内部员工以及真实日历时间窗口**。本机为开发工作站（macOS，OrbStack 本地容器与本地 K8s），不具备以下外部条件：
+
+1. **P14-1 生产环境部署**：无生产云账号/生产服务器集群、生产域名备案与正式 CA 证书、生产数据库/Kafka/Redis/etcd 集群与 Secret 管理系统。因此**未在生产环境执行部署**；本机完成了生产 values 基线、配置核对清单、Helm 渲染与真实服务端配置加载校验，以及本地预发容器部署核对。
+2. **P14-2 内部员工灰度**：本机无内部员工组织通讯录、无真实员工种子用户群、无已上架/可公网分发的内部测试 App 包与生产接入域名，且各品牌真机推送受外部开发者账号与物理真机限制（P9-10/P11-13 已记录）。因此**未执行真实员工灰度**；本机给出了灰度对象圈定、指标门禁与日常值守流程，并用自动化端到端集成测试覆盖了核心业务场景回归。
+3. **P14-3 1% → 10% → 50% → 100% 放量（每级至少 24h）**：没有真实生产外部用户流量可切分，单轮完整阶梯需要 **≥96 小时连续真实日历时间**，不可能也不允许在开发会话中伪造。因此**未执行真实生产百分比放量与 24h 停留**；本机在本地真实 Kubernetes 集群上实测了灰度 `canary.weight=1 → 10 → 50` 的 Helm 下发、资源切换与最终清理，并给出每级硬门禁与回滚触发线。
+4. **P14-4 回滚预案演练**：回滚预案已编写，并在**本地真实 Kubernetes 集群上完成了真实 Helm 坏版本滚动超时保护 + `helm rollback` 实测**以及单机 `upgrade.sh` 自动/手动回滚实测；**生产环境上的正式回滚演练**因 P14-1 未具备而未执行（如实标注）。
+
+---
+
+## 1. 发布流水线与版本规则（对应 PLAN §11）
+
+| 步骤 | 命令 / 产物 | 质量门禁 |
+| --- | --- | --- |
+| 1. 打 tag | `server/vX.Y.Z`（语义化版本，服务端与 SDK 独立） | tag 只指向 `main` 已通过 CI 的提交 |
+| 2. CI 构建 | 镜像 `registry.example.com/im/imserver:X.Y.Z`（**不可变 tag，禁用 latest**，对应 `server/Dockerfile` golang:1.27.5-alpine 多阶段构建）；单机包 `make deploy-single-tar`；Helm 包 `make helm-package`（`dist/imserver-<chartVer>.tgz`） | buf lint/breaking、golangci-lint、单测/集成测试；Go 1.27.5 构建；govulncheck 基线保持代码可达漏洞为 0 |
+| 3. 预发部署 | 预发 K8s 命名空间用 Helm `values-pre.yaml` 部署并跑 `--migrate=up` hook | 所有 Deployment Ready、迁移 Job Completed、冒烟测试通过 |
+| 4. 人工审批 | 发布负责人核对预发验证单与配置 diff（本文 §2 清单） | 审批记录归档（工单/PR 审批链接） |
+| 5. 生产灰度 | 本文 §4 阶梯放量 | 每级满 24h 且 §5 门禁全绿才晋升 |
+| 6. 归档 | 记录最终 Helm `REVISION`、镜像 digest、数据库 `goose` 版本 | 写入发布台账 |
+
+兼容性约束：服务端至少兼容最近 6 个月内的 SDK 版本；`proto_version` 只在不兼容协议变更时递增。数据库变更必须先保证向后兼容（新代码能跑在迁移后 schema 上，旧代码回滚后也能跑在同一 schema 上），破坏性 DDL 禁止与灰度同批上线。
+
+---
+
+## 2. P14-1 生产配置核对（本地可交付部分已验证）
+
+### 2.1 生产基线 values
+
+新增 `deploy/helm/imserver/values-prod.example.yaml`（与 Chart `0.1.0` 配套）：
+
+- `jwt.existingSecret`（默认 `im-jwt-prod`）引用预先创建的 Secret，禁止内联私钥进 values 文件；
+- 敏感配置经 `extraEnv` + `secretKeyRef` 注入：`IM_MYSQL_DSN`、`IM_REDIS_PASSWORD`、`IM_API_KEYS`（进程 `applyEnv` 优先级高于配置文件）；
+- `config.mysql.interpolate_params: true`、`max_open_conns: 200`（已验证 P13-3 吞吐 +40%），`jwt.access_ttl: 2h`（生产缩短 access token 寿命），`observability.log.output: stdout`（由日志采集器收集，不写易丢的容器本地文件）；
+- `etcd.prefix: "/im-prod"`（与 dev/预发隔离，防跨环境服务发现串线）、Kafka/Redis/etcd 多节点内网地址占位、OTLP 链路追踪 `ratio: 0.05`（灰度排查期可临时调 1.0）；
+- HPA：gateway `min=3/max=30`、logic `min=3/max=20`、api 默认开启；PDB：gateway `minAvailable: 2`（`pdb.yaml` 已优化为显式给出 `minAvailable` 时优先，否则用 `maxUnavailable`）；网关 `terminationGracePeriodSeconds: 180`、`preStopSleepSeconds: 10`、`maxSurge: 1 / maxUnavailable: 0`；
+- 迁移 hook `migration.enabled: true`（`pre-install,pre-upgrade` 在滚动前跑 `--migrate=up`）。
+
+### 2.2 上线前配置核对清单（逐项打勾）
+
+| 检查项 | 正确标准 | 常见反例（禁止上线） |
+| --- | --- | --- |
+| 镜像版本 | 不可变语义化 tag 或 digest，`helm get values` 与发布单一致 | `latest` 或同名 tag 覆盖推送 |
+| JWT 密钥 | 生产专用 ES256 密钥对（非 `deploy/dev/keys`），`jwt.existingSecret` 存在且含两个 key | 使用 dev 私钥或提交在 git 里的测试密钥 |
+| REST HMAC | `IM_API_KEYS` 来自生产 Secret，强随机 secret（≥32 字节），keyID 按业务方分配 | `dev-hmac-secret` 或单机模板示例 secret |
+| MySQL | 强密码、生产内网地址、DSN 含 `parseTime=true&charset=utf8mb4`；所有角色/副本 `max_open_conns` 总和 ≤ MySQL `max_connections` 的 80%（建议留足余量） | 连接池总和超 MySQL 上限导致 `Too many connections` |
+| Redis | 生产实例开启密码、持久化（AOF）与 **`maxmemory-policy noeviction`**（防路由 key 被驱逐） | `allkeys-lru`/`volatile-lru` 驱逐在线路由 |
+| Kafka | 生产集群 RF ≥ 3（`min.insync.replicas=2`）；消费者组名各环境隔离（`im-fanout-worker` 等不与 dev 共享 broker 组） | 共享 dev Kafka 消费组互抢消息（本项目测试已多次实证互抢假失败） |
+| etcd | 独立生产前缀 `/im-prod`；`gateway.id` 留空自动取 hostname（Pod 名）保证唯一 | 多 Pod 写死同一个 `gateway.id` 或 `snowflake.node_id >= 0` 造成节点号冲突（生产应保持 `node_id: -1` 走 etcd 租约） |
+| 网关准入与限流 | `handshake_rate`/`burst` 与容量压测值匹配（默认 2000/s），Logic `send_per_second`、API `rate_per_second` 非 0 合理值 | 误写 `0` 导致无限流或过限流 |
+| 超时与排干 | `terminationGracePeriodSeconds (180s) > shutdown_timeout (120s) + role_stop_timeout (30s)`，Ingress `proxy-read-timeout`（300s）大于客户端 `idle_timeout`（90s） | K8s 在 drainer 排完前强杀 Pod，或 Ingress 90s 掐断长连接 |
+| 网络暴露 | 公网仅暴露 Ingress 443；`metrics` 端口 9090 与 pod 内 pprof（默认关闭）不挂公网 Ingress | `/metrics` 或 `/debug/pprof` 公网可匿名访问 |
+| 监控与告警 | Prometheus 抓取 pod 注解 `:9090/metrics` 成功；Grafana 导入 `deploy/grafana/im-overview.json`；加载 `im-alerts.yml` 11 条规则并接入值班通知渠道（企微/飞书/钉钉/PagerDuty） | 大盘有图但无告警通知人或 webhook 未验证 |
+
+### 2.3 本地预发核对验证记录（已执行通过）
+
+- `helm lint deploy/helm/imserver -f values-prod.example.yaml`：通过（0 failed）。
+- `helm template`（含叠加 `canary.enabled=true`）渲染的 ConfigMap `config.json` 提取后用真实编译二进制执行 `imserver --config <file> --print-config`：配置加载与 `Validate()` **通过**（修正了早期 `multi_device.mode` 枚举误写，当前为合法值 `kick`）。
+- 本地预发容器级部署核对已在 P13-8（隔离单机 compose 栈完整 `install.sh` 迁移到 goose version 2、`--roles=all` 启动与健康门禁）与 P13-11（Linux VM `--roles=all` 六角色容器化运行、`--migrate=up` 校验、Prometheus `/metrics` 输出）真实跑通。
+- 新增自动化测试 `server/internal/deploytest` `TestHelmCanaryAndProdExampleRender` 固化校验生产示例 values 与 canary 资源渲染（CI 无 helm 时自动跳过渲染部分、静态 values 校验仍跑）。
+

@@ -10,8 +10,12 @@ IM 服务端已安装到命名空间 {{ .Release.Namespace }}（Release: {{ .Rel
 数据库迁移：pre-install/pre-upgrade hook Job 自动执行 `--migrate=up`（可通过 migration.enabled=false 关闭）。
 
 访问入口：
+{{- if .Values.roles.gateway.enabled }}
 - 网关 WebSocket Service：{{ include "imserver.fullname" . }}-gateway:8080（路径 /ws）
+{{- end }}
+{{- if .Values.roles.api.enabled }}
 - REST API Service：{{ include "imserver.fullname" . }}-api:8081（路径 /api/v1/...）
+{{- end }}
 {{- if .Values.ingress.enabled }}
 - Ingress 已启用，请确认 hosts 与 TLS 证书配置。
 {{- else }}

@@ -1,0 +1,159 @@
+# 生产环境 values 示例（P14-1 配置核对基线）。部署方式：
+#   helm upgrade --install im deploy/helm/imserver -n im-prod -f values-prod.example.yaml \
+#     --set jwt.existingSecret=im-jwt-prod
+# 生产前置条件：
+#   1. 提前创建 Secret im-jwt-prod（含 jwt_private.pem / jwt_public.pem）以及下述 secretKeyRef 引用的 Secret；
+#   2. 提前创建 MySQL 库与账号、Redis（noeviction、开启持久化/密码）、Kafka（RF>=3、min.insync.replicas=2）、etcd 集群；
+#   3. 替换 upload.access_key/secret_key（建议也通过环境变量/挂载 Secret 管理）与 MinIO/S3 endpoint；
+#   4. 替换 ingress.hosts 为真实已备案域名并配置 TLS Secret。
+
+image:
+  repository: registry.example.com/im/imserver
+  tag: "REPLACE_WITH_RELEASE_TAG"   # 与 git tag server/vX.Y.Z 对应的不可变镜像 tag，禁用 latest
+  pullPolicy: IfNotPresent
+
+jwt:
+  existingSecret: "im-jwt-prod"     # 禁止使用 values 内联明文私钥与开发自签密钥
+
+extraEnv:
+  - name: IM_MYSQL_DSN
+    valueFrom:
+      secretKeyRef: { name: im-prod-secrets, key: mysql-dsn }
+  - name: IM_REDIS_PASSWORD
+    valueFrom:
+      secretKeyRef: { name: im-prod-secrets, key: redis-password }
+  - name: IM_API_KEYS
+    valueFrom:
+      secretKeyRef: { name: im-prod-secrets, key: api-keys }
+
+config:
+  server:
+    name: im-prod
+    shutdown_timeout: 120s
+    role_stop_timeout: 30s
+  log:
+    level: info
+    format: json
+    output: stdout                  # 生产由日志采集器收集 stdout，禁止只写本地文件
+  mysql:
+    dsn: "REPLACE_VIA_SECRET"       # 会被 extraEnv IM_MYSQL_DSN 覆盖；此处仅占位过 Validate
+    max_open_conns: 200
+    max_idle_conns: 50
+    interpolate_params: true
+    conn_max_lifetime: 5m
+    conn_max_idle_time: 2m
+  redis:
+    addr: "redis-master.im-data.svc.cluster.local:6379"
+    db: 0
+  kafka:
+    brokers:
+      - "kafka-0.im-data.svc.cluster.local:9092"
+      - "kafka-1.im-data.svc.cluster.local:9092"
+      - "kafka-2.im-data.svc.cluster.local:9092"
+  etcd:
+    endpoints:
+      - "http://etcd-0.im-data.svc.cluster.local:2379"
+      - "http://etcd-1.im-data.svc.cluster.local:2379"
+      - "http://etcd-2.im-data.svc.cluster.local:2379"
+    prefix: "/im-prod"              # 与测试/预发环境隔离 etcd 前缀，避免服务发现串环境
+  jwt:
+    issuer: im
+    private_key: /etc/im/keys/jwt_private.pem
+    public_key: /etc/im/keys/jwt_public.pem
+    access_ttl: 2h                  # 生产缩短 access token 寿命，配合 refresh/revoke 机制
+  snowflake:
+    node_id: -1
+    etcd_lease_ttl: 30s
+  gateway:
+    listen:
+      ws: ":8080"
+      grpc: ":9091"
+    heartbeat_sec: 30
+    idle_timeout: "90s"
+    admit:
+      handshake_rate: 2000
+      handshake_burst: 2000
+      retry_after_min_sec: 1
+      retry_after_max_sec: 10
+  api:
+    listen: ":8081"
+    keys: {}
+    rate_per_second: 50
+    rate_burst: 100
+  observability:
+    metrics:
+      enabled: true
+      addr: ":9090"
+    tracing:
+      enabled: true
+      endpoint: "otel-collector.observability:4317"
+      insecure: true
+      ratio: 0.05                   # 生产采样率 5%，灰度期间可临时调 1.0 便于链路排查
+  upload:
+    endpoint: "https://s3.internal.example.com"
+    public_endpoint: "https://cdn.example.com"
+    access_key: "REPLACE_OR_INJECT"
+    secret_key: "REPLACE_OR_INJECT"
+    bucket: "im-attachments-prod"
+    region: "us-east-1"
+
+roles:
+  gateway:
+    enabled: true
+    replicaCount: 3
+    terminationGracePeriodSeconds: 180
+    preStopSleepSeconds: 10
+    strategy:
+      maxSurge: 1
+      maxUnavailable: 0
+    hpa:
+      enabled: true
+      minReplicas: 3
+      maxReplicas: 30
+      targetCPUUtilizationPercentage: 60
+      targetMemoryUtilizationPercentage: 65
+    pdb:
+      enabled: true
+      minAvailable: 2     # 模板规则：显式给出 minAvailable 时优先用 minAvailable，否则用 maxUnavailable
+  logic:
+    enabled: true
+    replicaCount: 3
+    hpa:
+      enabled: true
+      minReplicas: 3
+      maxReplicas: 20
+  api:
+    enabled: true
+    replicaCount: 2
+  push:
+    enabled: true
+    replicaCount: 2
+  webhook:
+    enabled: true
+    replicaCount: 2
+  janitor:
+    enabled: true
+    replicaCount: 1
+
+migration:
+  enabled: true
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-body-size: "20m"
+  hosts:
+    - host: im-prod.example.com
+      paths:
+        - { path: /ws, pathType: Prefix, target: gateway }
+        - { path: /api, pathType: Prefix, target: api }
+  tls:
+    - secretName: im-prod-tls
+      hosts: ["im-prod.example.com"]
+
+canary:
+  enabled: false
+  weight: 1

@@ -9,10 +9,10 @@ metadata:
     {{- include "imserver.labels" $ | nindent 4 }}
     app.kubernetes.io/component: {{ $name }}
 spec:
-  {{- if $role.pdb.maxUnavailable }}
-  maxUnavailable: {{ $role.pdb.maxUnavailable }}
+  {{- if hasKey $role.pdb "minAvailable" }}
+  minAvailable: {{ $role.pdb.minAvailable }}
   {{- else }}
-  minAvailable: {{ $role.pdb.minAvailable | default 1 }}
+  maxUnavailable: {{ $role.pdb.maxUnavailable | default 1 }}
   {{- end }}
   selector:
     matchLabels:
