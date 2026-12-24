@@ -328,6 +328,52 @@ func (x *KickNotify) GetAt() int64 {
 	return 0
 }
 
+type PingReq struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// true 表示 App 当前处于后台（用于服务端离线推送判断，含 iOS 后台）；false 前台。
+	// 使用 optional 保留字段存在性：显式 foreground（false）也有非空编码，不会与普通空 body 心跳混淆。
+	Background    *bool `protobuf:"varint,1,opt,name=background,proto3,oneof" json:"background,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PingReq) Reset() {
+	*x = PingReq{}
+	mi := &file_im_frame_v1_auth_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PingReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PingReq) ProtoMessage() {}
+
+func (x *PingReq) ProtoReflect() protoreflect.Message {
+	mi := &file_im_frame_v1_auth_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PingReq.ProtoReflect.Descriptor instead.
+func (*PingReq) Descriptor() ([]byte, []int) {
+	return file_im_frame_v1_auth_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *PingReq) GetBackground() bool {
+	if x != nil && x.Background != nil {
+		return *x.Background
+	}
+	return false
+}
+
 type LogoutReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -336,7 +382,7 @@ type LogoutReq struct {
 
 func (x *LogoutReq) Reset() {
 	*x = LogoutReq{}
-	mi := &file_im_frame_v1_auth_proto_msgTypes[4]
+	mi := &file_im_frame_v1_auth_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -348,7 +394,7 @@ func (x *LogoutReq) String() string {
 func (*LogoutReq) ProtoMessage() {}
 
 func (x *LogoutReq) ProtoReflect() protoreflect.Message {
-	mi := &file_im_frame_v1_auth_proto_msgTypes[4]
+	mi := &file_im_frame_v1_auth_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -361,7 +407,7 @@ func (x *LogoutReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogoutReq.ProtoReflect.Descriptor instead.
 func (*LogoutReq) Descriptor() ([]byte, []int) {
-	return file_im_frame_v1_auth_proto_rawDescGZIP(), []int{4}
+	return file_im_frame_v1_auth_proto_rawDescGZIP(), []int{5}
 }
 
 type RefreshTokenReq struct {
@@ -373,7 +419,7 @@ type RefreshTokenReq struct {
 
 func (x *RefreshTokenReq) Reset() {
 	*x = RefreshTokenReq{}
-	mi := &file_im_frame_v1_auth_proto_msgTypes[5]
+	mi := &file_im_frame_v1_auth_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -385,7 +431,7 @@ func (x *RefreshTokenReq) String() string {
 func (*RefreshTokenReq) ProtoMessage() {}
 
 func (x *RefreshTokenReq) ProtoReflect() protoreflect.Message {
-	mi := &file_im_frame_v1_auth_proto_msgTypes[5]
+	mi := &file_im_frame_v1_auth_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -398,7 +444,7 @@ func (x *RefreshTokenReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshTokenReq.ProtoReflect.Descriptor instead.
 func (*RefreshTokenReq) Descriptor() ([]byte, []int) {
-	return file_im_frame_v1_auth_proto_rawDescGZIP(), []int{5}
+	return file_im_frame_v1_auth_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *RefreshTokenReq) GetToken() string {
@@ -417,7 +463,7 @@ type RefreshTokenResp struct {
 
 func (x *RefreshTokenResp) Reset() {
 	*x = RefreshTokenResp{}
-	mi := &file_im_frame_v1_auth_proto_msgTypes[6]
+	mi := &file_im_frame_v1_auth_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -429,7 +475,7 @@ func (x *RefreshTokenResp) String() string {
 func (*RefreshTokenResp) ProtoMessage() {}
 
 func (x *RefreshTokenResp) ProtoReflect() protoreflect.Message {
-	mi := &file_im_frame_v1_auth_proto_msgTypes[6]
+	mi := &file_im_frame_v1_auth_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -442,7 +488,7 @@ func (x *RefreshTokenResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshTokenResp.ProtoReflect.Descriptor instead.
 func (*RefreshTokenResp) Descriptor() ([]byte, []int) {
-	return file_im_frame_v1_auth_proto_rawDescGZIP(), []int{6}
+	return file_im_frame_v1_auth_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *RefreshTokenResp) GetExpiresAt() uint64 {
@@ -487,7 +533,12 @@ const file_im_frame_v1_auth_proto_rawDesc = "" +
 	"\vby_platform\x18\x02 \x01(\x0e2\x16.im.common.v1.PlatformR\n" +
 	"byPlatform\x12$\n" +
 	"\x0eby_device_name\x18\x03 \x01(\tR\fbyDeviceName\x12\x0e\n" +
-	"\x02at\x18\x04 \x01(\x03R\x02at\"\v\n" +
+	"\x02at\x18\x04 \x01(\x03R\x02at\"=\n" +
+	"\aPingReq\x12#\n" +
+	"\n" +
+	"background\x18\x01 \x01(\bH\x00R\n" +
+	"background\x88\x01\x01B\r\n" +
+	"\v_background\"\v\n" +
 	"\tLogoutReq\"'\n" +
 	"\x0fRefreshTokenReq\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\"1\n" +
@@ -507,21 +558,22 @@ func file_im_frame_v1_auth_proto_rawDescGZIP() []byte {
 	return file_im_frame_v1_auth_proto_rawDescData
 }
 
-var file_im_frame_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_im_frame_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_im_frame_v1_auth_proto_goTypes = []any{
 	(*AuthReq)(nil),          // 0: im.frame.v1.AuthReq
 	(*AuthResp)(nil),         // 1: im.frame.v1.AuthResp
 	(*ClientConfig)(nil),     // 2: im.frame.v1.ClientConfig
 	(*KickNotify)(nil),       // 3: im.frame.v1.KickNotify
-	(*LogoutReq)(nil),        // 4: im.frame.v1.LogoutReq
-	(*RefreshTokenReq)(nil),  // 5: im.frame.v1.RefreshTokenReq
-	(*RefreshTokenResp)(nil), // 6: im.frame.v1.RefreshTokenResp
-	(v1.Platform)(0),         // 7: im.common.v1.Platform
+	(*PingReq)(nil),          // 4: im.frame.v1.PingReq
+	(*LogoutReq)(nil),        // 5: im.frame.v1.LogoutReq
+	(*RefreshTokenReq)(nil),  // 6: im.frame.v1.RefreshTokenReq
+	(*RefreshTokenResp)(nil), // 7: im.frame.v1.RefreshTokenResp
+	(v1.Platform)(0),         // 8: im.common.v1.Platform
 }
 var file_im_frame_v1_auth_proto_depIdxs = []int32{
-	7, // 0: im.frame.v1.AuthReq.platform:type_name -> im.common.v1.Platform
+	8, // 0: im.frame.v1.AuthReq.platform:type_name -> im.common.v1.Platform
 	2, // 1: im.frame.v1.AuthResp.config:type_name -> im.frame.v1.ClientConfig
-	7, // 2: im.frame.v1.KickNotify.by_platform:type_name -> im.common.v1.Platform
+	8, // 2: im.frame.v1.KickNotify.by_platform:type_name -> im.common.v1.Platform
 	3, // [3:3] is the sub-list for method output_type
 	3, // [3:3] is the sub-list for method input_type
 	3, // [3:3] is the sub-list for extension type_name
@@ -534,13 +586,14 @@ func file_im_frame_v1_auth_proto_init() {
 	if File_im_frame_v1_auth_proto != nil {
 		return
 	}
+	file_im_frame_v1_auth_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_im_frame_v1_auth_proto_rawDesc), len(file_im_frame_v1_auth_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

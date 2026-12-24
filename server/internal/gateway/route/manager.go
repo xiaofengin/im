@@ -99,6 +99,16 @@ type Manager struct {
 }
 
 // devLock 返回 device key 对应的串行锁。
+// SetAppState 更新在线路由的 App 前后台状态。Store 不支持时视为成功（兼容测试 fake）。
+func (m *Manager) SetAppState(ctx context.Context, uid, deviceID, appState string) error {
+	if s, ok := m.reg.(interface {
+		SetAppState(context.Context, string, string, string) error
+	}); ok {
+		return s.SetAppState(ctx, uid, deviceID, appState)
+	}
+	return nil
+}
+
 func (m *Manager) devLock(uid, deviceID string) *sync.Mutex {
 	return &m.devMu[fnv32a(uid+"\x00"+deviceID)%devShardCount]
 }

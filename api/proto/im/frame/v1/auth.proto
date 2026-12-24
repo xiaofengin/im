@@ -44,6 +44,14 @@ message KickNotify {
   int64 at = 4;             // 毫秒时间戳
 }
 
+// ========== PING (cmd 101) ==========
+
+message PingReq {
+  // true 表示 App 当前处于后台（用于服务端离线推送判断，含 iOS 后台）；false 前台。
+  // 使用 optional 保留字段存在性：显式 foreground（false）也有非空编码，不会与普通空 body 心跳混淆。
+  optional bool background = 1;
+}
+
 // ========== LOGOUT (cmd 104) ==========
 
 message LogoutReq {

@@ -79,6 +79,20 @@ type Config struct {
 	Webhook WebhookConfig `json:"webhook"`
 	// Upload 是文件上传预签名与缩略图配置（P12-4）。
 	Upload UploadConfig `json:"upload"`
+	// Push 是离线推送角色配置（P9）。
+	Push PushConfig `json:"push"`
+}
+
+// PushConfig 是离线推送角色配置（P9）。
+type PushConfig struct {
+	Enabled         bool     `json:"enabled"`
+	GroupID         string   `json:"group_id"`     // Kafka 消费组，默认 "im-push"，用户事件组为 group_id + "-user"
+	PrivacyMode     string   `json:"privacy_mode"` // full（显示正文摘要）/ hide_content（不显示正文）
+	ForegroundPush  bool     `json:"foreground_push"`
+	MergeWindow     Duration `json:"merge_window"`     // 同会话推送合并窗口，0 表示不合并
+	MaxRetries      int      `json:"max_retries"`      // 通道可重试错误最大重试次数
+	StaleTokenDays  int      `json:"stale_token_days"` // 设备超过该天数未活跃则清理残留推送 token
+	CleanupInterval Duration `json:"cleanup_interval"` // 残留 token 定时清理周期
 }
 
 // UploadConfig 是对象存储与文件上传配置（兼容 S3 / MinIO / OSS S3 接口）。
@@ -612,6 +626,15 @@ func Default() *Config {
 			},
 			ThumbMaxSide: 256,
 		},
+		Push: PushConfig{
+			Enabled:         true,
+			GroupID:         "im-push",
+			PrivacyMode:     "full",
+			MergeWindow:     Duration(1500 * time.Millisecond),
+			MaxRetries:      3,
+			StaleTokenDays:  30,
+			CleanupInterval: Duration(24 * time.Hour),
+		},
 		Webhook: WebhookConfig{
 			GroupID:     "im-webhook",
 			MaxAttempts: 6,
@@ -896,6 +919,18 @@ func (c *Config) Validate() error {
 		if strings.TrimSpace(id) == "" || secret == "" {
 			errs = append(errs, "api.keys 的 key 与 secret 均不能为空")
 		}
+	}
+	if c.Push.GroupID == "" {
+		c.Push.GroupID = "im-push"
+	}
+	if c.Push.PrivacyMode == "" {
+		c.Push.PrivacyMode = "full"
+	}
+	if c.Push.PrivacyMode != "full" && c.Push.PrivacyMode != "hide_content" {
+		errs = append(errs, "push.privacy_mode 只能是 full 或 hide_content")
+	}
+	if c.Push.MergeWindow < 0 || c.Push.MaxRetries < 0 || c.Push.StaleTokenDays <= 0 || c.Push.CleanupInterval <= 0 {
+		errs = append(errs, "push.merge_window/max_retries/stale_token_days/cleanup_interval 配置非法")
 	}
 	if c.Webhook.GroupID == "" {
 		errs = append(errs, "webhook.group_id 不能为空")

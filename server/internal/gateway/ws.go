@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"google.golang.org/protobuf/proto"
 
 	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	framev1 "github.com/xiaofeng/im/server/gen/proto/im/frame/v1"
@@ -97,9 +98,24 @@ func wsConfigFrom(conf *config.Config) conn.WSConfig {
 	}
 }
 
-// handleFrame 处理鉴权后的帧：PING 本地回响应，其余转发给 Logic。
+// handleFrame 处理鉴权后的帧：PING 本地回响应（可携带 PingReq 上报前后台状态），其余转发给 Logic。
 func (g *Gateway) handleFrame(ctx context.Context, c conn.Conn, f *framev1.Frame) error {
 	if f.Cmd == uint32(framev1.Cmd_CMD_PING) {
+		if len(f.Body) > 0 && g.routeMgr != nil {
+			var req framev1.PingReq
+			if err := proto.Unmarshal(f.Body, &req); err == nil && req.Background != nil {
+				appState := "foreground"
+				if req.GetBackground() {
+					appState = "background"
+				}
+				meta := c.Meta()
+				if meta.UID != "" && meta.DeviceID != "" {
+					if err := g.routeMgr.SetAppState(ctx, meta.UID, meta.DeviceID, appState); err != nil {
+						g.log.DebugContext(ctx, "更新路由前后台状态失败", "uid", meta.UID, "err", err)
+					}
+				}
+			}
+		}
 		return c.Send(ctx, &framev1.Frame{
 			Cmd:     f.Cmd,
 			ReqId:   f.ReqId,

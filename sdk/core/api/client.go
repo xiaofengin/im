@@ -300,16 +300,29 @@ func (c *Client) cleanup(destroy bool) {
 	c.transition(conn.StateClosed, 0)
 }
 
-// SetAppState 通知前后台变化。
+// SetAppState 通知前后台变化：调整本地心跳探测节奏，并通过 PING 上报服务端用于离线推送判断（含 iOS 后台）。
 func (c *Client) SetAppState(foreground bool) {
 	if c == nil {
 		return
 	}
 	c.mu.RLock()
 	heartbeat := c.heartbeat
+	pc := c.conn
+	lifeCtx := c.lifeCtx
 	c.mu.RUnlock()
 	if heartbeat != nil {
 		heartbeat.SetAppState(foreground)
+	}
+	if pc != nil {
+		go func() {
+			ctx := lifeCtx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			_ = pc.Request(reqCtx, framev1.Cmd_CMD_PING, &framev1.PingReq{Background: proto.Bool(!foreground)}, nil)
+		}()
 	}
 }
 

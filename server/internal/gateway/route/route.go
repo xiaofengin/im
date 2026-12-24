@@ -74,6 +74,9 @@ type RouteInfo struct {
 	Class    string `json:"class"`          // 端类型（mobile/pc/web/...，由配置映射）
 	Platform int32  `json:"platform"`       // commonv1.Platform 数值
 	LoginAt  int64  `json:"login_at"`       // 登录时间，毫秒时间戳；超限时按它踢最早登录者
+	// AppState 是 App 前后台状态："" 或 "foreground" 前台，"background" 后台。
+	// 由客户端携带 PingReq 的 PING 或 SetAppState 上报更新，供离线推送判断 iOS 后台。
+	AppState string `json:"app_state,omitempty"`
 }
 
 // RegisterInput 是一次路由注册的输入。
@@ -250,6 +253,57 @@ func (r *Registry) Lookup(ctx context.Context, uid string) ([]RouteInfo, error) 
 		return nil, fmt.Errorf("route: 查询 %s: %w", uid, err)
 	}
 	return parseRouteHash(m), nil
+}
+
+var setAppStateScript = redis.NewScript(`
+local v = redis.call('HGET', KEYS[1], ARGV[1])
+if not v then
+  return 0
+end
+local ok, t = pcall(cjson.decode, v)
+if not ok or type(t) ~= 'table' then
+  return 0
+end
+t['app_state'] = ARGV[2]
+redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(t))
+return 1
+`)
+
+// SetAppState 更新某设备在线路由的 App 前后台状态（不改动路由 TTL 与 conn_id）。设备不在线时返回 nil。
+func (r *Registry) SetAppState(ctx context.Context, uid, deviceID, appState string) error {
+	if uid == "" || deviceID == "" {
+		return errors.New("route: uid 与 device_id 不能为空")
+	}
+	switch appState {
+	case "foreground", "background":
+	default:
+		return fmt.Errorf("route: 非法 app_state %q", appState)
+	}
+	if err := setAppStateScript.Run(ctx, r.client, []string{key(uid)}, deviceID, appState).Err(); err != nil {
+		return fmt.Errorf("route: 更新 app_state: %w", err)
+	}
+	return nil
+}
+
+// LookupDeviceMap 返回按 device_id 索引的在线路由表，供离线推送精确到设备判断在线/前后台状态。
+func (r *Registry) LookupDeviceMap(ctx context.Context, uid string) (map[string]RouteInfo, error) {
+	m, err := r.client.HGetAll(ctx, key(uid)).Result()
+	if err != nil {
+		return nil, fmt.Errorf("route: 查询 %s: %w", uid, err)
+	}
+	return parseDeviceMap(m), nil
+}
+
+func parseDeviceMap(m map[string]string) map[string]RouteInfo {
+	out := make(map[string]RouteInfo, len(m))
+	for deviceID, v := range m {
+		var ri RouteInfo
+		if err := json.Unmarshal([]byte(v), &ri); err != nil {
+			continue
+		}
+		out[deviceID] = ri
+	}
+	return out
 }
 
 const lookupBatch = 1000
