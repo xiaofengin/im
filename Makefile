@@ -121,6 +121,10 @@ clean: ## 清理构建产物
 test-weak-network: ## Toxiproxy 弱网下运行 M1 集成测试
 	bash $(ROOT)/scripts/test-weak-network.sh
 
+.PHONY: test-stress-2000
+test-stress-2000: ## 2000 人群发送与 Kafka 合并扩散压测
+	cd $(ROOT)/tools/imcli && IM_TEST_INTEGRATION=1 IM_STRESS_2000=1 go test -race -count=1 -v -tags=integration -run '^TestStressGroup2000Fanout$$' .
+
 # ---------- 协议与数据 ----------
 
 .PHONY: proto
