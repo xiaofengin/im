@@ -85,16 +85,39 @@ type Config struct {
 
 // PushConfig 是离线推送角色配置（P9）。
 type PushConfig struct {
-	Enabled         bool       `json:"enabled"`
-	GroupID         string     `json:"group_id"`     // Kafka 消费组，默认 "im-push"，用户事件组为 group_id + "-user"
-	PrivacyMode     string     `json:"privacy_mode"` // full（显示正文摘要）/ hide_content（不显示正文）
-	ForegroundPush  bool       `json:"foreground_push"`
-	MergeWindow     Duration   `json:"merge_window"`     // 同会话推送合并窗口，0 表示不合并
-	MaxRetries      int        `json:"max_retries"`      // 通道可重试错误最大重试次数
-	StaleTokenDays  int        `json:"stale_token_days"` // 设备超过该天数未活跃则清理残留推送 token
-	CleanupInterval Duration   `json:"cleanup_interval"` // 残留 token 定时清理周期
-	APNs            APNsConfig `json:"apns"`
-	FCM             FCMConfig  `json:"fcm"`
+	Enabled         bool             `json:"enabled"`
+	GroupID         string           `json:"group_id"`     // Kafka 消费组，默认 "im-push"，用户事件组为 group_id + "-user"
+	PrivacyMode     string           `json:"privacy_mode"` // full（显示正文摘要）/ hide_content（不显示正文）
+	ForegroundPush  bool             `json:"foreground_push"`
+	MergeWindow     Duration         `json:"merge_window"`     // 同会话推送合并窗口，0 表示不合并
+	MaxRetries      int              `json:"max_retries"`      // 通道可重试错误最大重试次数
+	StaleTokenDays  int              `json:"stale_token_days"` // 设备超过该天数未活跃则清理残留推送 token
+	CleanupInterval Duration         `json:"cleanup_interval"` // 残留 token 定时清理周期
+	APNs            APNsConfig       `json:"apns"`
+	FCM             FCMConfig        `json:"fcm"`
+	Huawei          VendorPushConfig `json:"huawei"`
+	Honor           VendorPushConfig `json:"honor"`
+	Xiaomi          VendorPushConfig `json:"xiaomi"`
+	OPPO            VendorPushConfig `json:"oppo"`
+	Vivo            VendorPushConfig `json:"vivo"`
+	Meizu           VendorPushConfig `json:"meizu"`
+}
+
+// VendorPushConfig 是国内厂商推送通道通用配置（字段按厂商协议取用）。
+type VendorPushConfig struct {
+	AppID        string  `json:"app_id"`
+	PackageName  string  `json:"package_name"` // 应用包名（小米 restricted_package_name 等）
+	AppKey       string  `json:"app_key"`
+	AppSecret    string  `json:"app_secret"`
+	ClientID     string  `json:"client_id"`     // 华为/荣耀 OAuth client_id（默认同 app_id）
+	ClientSecret string  `json:"client_secret"` // 华为/荣耀 OAuth client_secret（默认同 app_secret）
+	MasterSecret string  `json:"master_secret"` // OPPO master_secret
+	ChannelID    string  `json:"channel_id"`    // 通知渠道 ID（小米 channel_id 等）
+	Category     string  `json:"category"`      // IM 消息分类（默认 "IM"，需与厂商后台审批的分类一致）
+	BaseURL      string  `json:"base_url"`      // 发送网关覆盖（联调/测试）
+	TokenURL     string  `json:"token_url"`     // 鉴权接口覆盖（联调/测试）
+	RatePerSec   float64 `json:"rate_per_sec"`  // 令牌桶每秒补充速率（0 默认 50/s）
+	RateBurst    float64 `json:"rate_burst"`    // 令牌桶容量（0 默认取 rate_per_sec 或上限 2 倍）
 }
 
 // FCMConfig 是 Firebase Cloud Messaging HTTP v1 配置。
