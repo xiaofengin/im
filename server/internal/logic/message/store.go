@@ -33,6 +33,8 @@ type Store interface {
 	GetMessageBySeq(ctx context.Context, cid string, seq uint64) (*sqlcgen.Message, error)
 	// GetChannelMember 查询群成员；不存在返回 (nil, nil)。
 	GetChannelMember(ctx context.Context, cid, uid string) (*sqlcgen.ChannelMember, error)
+	// GetUser 查询用户资料与状态；不存在返回 (nil, nil)。
+	GetUser(ctx context.Context, uid string) (*sqlcgen.User, error)
 	// ListChannelMemberUIDs 返回群成员 uid 列表（按 uid 排序），用于在线扩散。
 	ListChannelMemberUIDs(ctx context.Context, cid string) ([]string, error)
 	// SendMessage 在一个事务内完成 seq 分配与消息/事件/已读落库。
@@ -207,6 +209,18 @@ func (s *MySQLStore) GetChannelMember(ctx context.Context, cid, uid string) (*sq
 		return nil, fmt.Errorf("message: 查询群成员(%s, %s): %w", cid, uid, err)
 	}
 	return &m, nil
+}
+
+func (s *MySQLStore) GetUser(ctx context.Context, uid string) (*sqlcgen.User, error) {
+	q := sqlcgen.New(s.db)
+	u, err := q.GetUser(ctx, uid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("message: 查询用户 %s: %w", uid, err)
+	}
+	return &u, nil
 }
 
 func (s *MySQLStore) ListChannelMemberUIDs(ctx context.Context, cid string) ([]string, error) {

@@ -113,6 +113,8 @@ type Options struct {
 	Logger *slog.Logger
 	// Clock 注入时钟，仅供测试；默认 time.Now。
 	Clock func() time.Time
+	// ExtraChecks 在默认内置校验之后、ModerationCheck 预留环节之前追加的自定义校验。
+	ExtraChecks []Check
 }
 
 // Service 是消息业务逻辑。除可注入的时钟外无状态，并发安全。
@@ -126,6 +128,7 @@ type Service struct {
 	userKafka UserEventProducer
 	log       *slog.Logger
 	clock     func() time.Time
+	checks    []Check
 }
 
 // New 创建 Service。依赖缺失返回错误。
@@ -150,7 +153,7 @@ func New(opts Options) (*Service, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{
+	s := &Service{
 		store:     opts.Store,
 		ids:       opts.IDs,
 		cfg:       opts.Config,
@@ -160,7 +163,9 @@ func New(opts Options) (*Service, error) {
 		userKafka: opts.UserKafka,
 		log:       log,
 		clock:     clock,
-	}, nil
+	}
+	s.checks = s.buildChecks(opts.ExtraChecks)
+	return s, nil
 }
 
 // Handle 是 logic.Server 的 SEND_MSG 处理器：解码请求后调用 Send。
@@ -204,17 +209,17 @@ func (s *Service) Send(ctx context.Context, senderUID string, req *messagev1.Sen
 		return nil, err
 	}
 
-	// 3) 会话与成员校验。
-	ch, err := s.store.GetChannel(ctx, req.Cid)
-	if err != nil {
-		return nil, wrapInternal(err)
+	// 3) 发送前校验链：Channel -> Disabled -> Muted -> (RateLimit，P7-6) -> 自定义 -> Moderation 预留。
+	sc := &SendContext{SenderUID: senderUID, Req: req, IsAdmin: perm.RoleFromContext(ctx) == auth.RoleAdmin}
+	for _, check := range s.checks {
+		if check == nil {
+			continue
+		}
+		if err := check.Check(ctx, sc); err != nil {
+			return nil, err
+		}
 	}
-	if ch == nil {
-		return nil, errs.ErrConvNotFound
-	}
-	if err := s.checkChannel(ctx, senderUID, ch); err != nil {
-		return nil, err
-	}
+	ch := sc.Channel
 
 	// 4) 生成全局唯一 msg_id。
 	rawID, err := s.ids.Next()

@@ -173,6 +173,7 @@ type msgFakeDB struct {
 	hidden     map[hiddenKey]*fHidden
 	userSeqs   map[string]*fUserSeq
 	userEvents map[userEventKey]*fUserEvent
+	users      map[string]*fUser
 
 	// 测试注入的错误（在对应步骤返回）。
 	failInsertMessage   error
@@ -188,6 +189,24 @@ type msgFakeDB struct {
 	failHideMessage     error
 	failInsertUserEvent error
 	failClearHistory    error
+	failGetUser         error
+}
+
+type fUser struct {
+	uid          string
+	nickname     string
+	avatar       string
+	extra        sql.NullString
+	status       int8
+	tokenVersion int32
+	createdAt    int64
+	updatedAt    int64
+}
+
+func (f *msgFakeDB) seedUser(uid string, status int8) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.users[uid] = &fUser{uid: uid, status: status, tokenVersion: 1, createdAt: 100, updatedAt: 100}
 }
 
 func newMsgFakeDB() *msgFakeDB {
@@ -201,6 +220,7 @@ func newMsgFakeDB() *msgFakeDB {
 		hidden:     make(map[hiddenKey]*fHidden),
 		userSeqs:   make(map[string]*fUserSeq),
 		userEvents: make(map[userEventKey]*fUserEvent),
+		users:      make(map[string]*fUser),
 	}
 	db.txSem <- struct{}{}
 	return db
@@ -818,6 +838,24 @@ func (c *msgFakeConn) QueryContext(ctx context.Context, query string, args []dri
 	switch {
 	case strings.Contains(q, "SELECT LAST_INSERT_ID() AS seq"):
 		return &msgFakeRows{cols: []string{"seq"}, rows: [][]driver.Value{{c.lastID}}}, nil
+
+	case strings.Contains(q, "FROM users WHERE uid = ?"):
+		if c.db.failGetUser != nil {
+			return nil, c.db.failGetUser
+		}
+		u := c.db.users[argStr(args, 0)]
+		var rows [][]driver.Value
+		if u != nil {
+			var extra any
+			if u.extra.Valid {
+				extra = u.extra.String
+			}
+			rows = append(rows, []driver.Value{u.uid, u.nickname, u.avatar, extra, int64(u.status), int64(u.tokenVersion), u.createdAt, u.updatedAt})
+		}
+		return &msgFakeRows{
+			cols: []string{"uid", "nickname", "avatar", "extra", "status", "token_version", "created_at", "updated_at"},
+			rows: rows,
+		}, nil
 
 	case strings.Contains(q, "FROM channel_members WHERE cid = ? ORDER BY uid"):
 		cid := argStr(args, 0)
