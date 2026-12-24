@@ -258,6 +258,8 @@ func (c *Client) GetGroup(cid string, callback Callback)
 func (c *Client) GetMembers(cid string, cursor string, limit int, callback Callback)
 ```
 
+在 Go Core 的 gomobile 导出层（`sdk/core/api`）中，以上方法统一为 `Method(reqPB []byte, callback Callback)`，请求与响应类型对应上表 protobuf；`CreateGroup` 在 `create_req_id` 为空时自动生成 UUID v7。群查询同时更新本地成员缓存：`GetGroup` 只推进 `member_version`；`GetMembers` 从空游标开始的分页在最后一页执行整批替换，并通过 SQLite 事务内的版本守卫避免覆盖较新的成员事件。群事件（110/111/112/113、120/121/122）同步维护会话资料、群主角色、member_count、成员缓存和版本号；角色/禁言/移除事件幂等应用。
+
 ### 2.7 用户与设置
 
 ```go

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 // AddHistoryGaps 批量记录大历史空洞。
@@ -140,4 +141,82 @@ func (s *Store) DeleteGroupMember(ctx context.Context, cid, uid string) error {
 		}
 		return nil
 	})
+}
+
+func memberVersionKey(cid string) string { return "group_member_version:" + cid }
+
+// ReplaceGroupMembers 按版本整批替换缓存；若本地已有更新事件版本则保持现状。
+func (s *Store) ReplaceGroupMembers(ctx context.Context, cid string, members []GroupMember, version uint64) error {
+	if cid == "" {
+		return errors.New("store: cid 不能为空")
+	}
+	for _, m := range members {
+		if m.UID == "" {
+			return errors.New("store: 群成员 uid 不能为空")
+		}
+	}
+	key := memberVersionKey(cid)
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		var currentRaw string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, key).Scan(&currentRaw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if currentRaw != "" {
+			current, parseErr := strconv.ParseUint(currentRaw, 10, 64)
+			if parseErr != nil {
+				return parseErr
+			}
+			if current > version {
+				return nil
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM group_members WHERE cid=?`, cid); err != nil {
+			return fmt.Errorf("store: 清空群成员缓存: %w", err)
+		}
+		for _, m := range members {
+			m.CID = cid
+			if _, err := tx.ExecContext(ctx, `INSERT INTO group_members(cid,uid,role,muted_until,inviter_uid,joined_at) VALUES(?,?,?,?,?,?)
+				ON CONFLICT(cid,uid) DO UPDATE SET role=excluded.role,muted_until=excluded.muted_until,
+				inviter_uid=excluded.inviter_uid,joined_at=excluded.joined_at`,
+				m.CID, m.UID, m.Role, m.MutedUntil, m.InviterUID, m.JoinedAt); err != nil {
+				return fmt.Errorf("store: 保存群成员 %s: %w", m.UID, err)
+			}
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+			key, strconv.FormatUint(version, 10))
+		return err
+	})
+}
+
+func (s *Store) AdvanceMemberVersion(ctx context.Context, cid string, version uint64) error {
+	if cid == "" {
+		return errors.New("store: cid 不能为空")
+	}
+	key := memberVersionKey(cid)
+	return s.WithTx(ctx, func(tx *sql.Tx) error {
+		var currentRaw string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, key).Scan(&currentRaw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		current, _ := strconv.ParseUint(currentRaw, 10, 64)
+		if current >= version {
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+			key, strconv.FormatUint(version, 10))
+		return err
+	})
+}
+
+func (s *Store) MemberVersion(ctx context.Context, cid string) (uint64, error) {
+	raw, err := s.Meta(ctx, memberVersionKey(cid))
+	if errors.Is(err, sql.ErrNoRows) || raw == "" {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseUint(raw, 10, 64)
 }

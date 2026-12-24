@@ -312,6 +312,9 @@ func TestGroupAndMemberEvents(t *testing.T) {
 	if !conv.Left {
 		t.Fatal("被移除后应标记 left")
 	}
+	if version, _ := st.MemberVersion(context.Background(), "g:1"); version != 6 {
+		t.Fatalf("成员版本 = %d, want 6", version)
+	}
 	if err := a.ApplyChannelEvent(context.Background(), &eventv1.Event{
 		Type: eventv1.EventType_EVENT_CHANNEL_DISMISSED, Cid: "g:1", ChannelSeq: 7,
 		Payload: &eventv1.Event_ChannelDismissed{ChannelDismissed: &eventv1.ChannelDismissed{}},

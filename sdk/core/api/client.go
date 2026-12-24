@@ -55,13 +55,14 @@ type Client struct {
 	appVersion string
 	sdkVersion string
 
-	store     *store.Store
-	conn      *protocol.Conn
-	business  *coreclient.Client
-	sync      *syncer.Syncer
-	sender    *sender.Sender
-	heartbeat *conn.Heartbeat
-	cancel    context.CancelFunc
+	store      *store.Store
+	conn       *protocol.Conn
+	business   *coreclient.Client
+	sync       *syncer.Syncer
+	sender     *sender.Sender
+	heartbeat  *conn.Heartbeat
+	groupPages map[string]*groupPageState
+	cancel     context.CancelFunc
 }
 
 // NewClient 解析 configPB 并创建实例，不做网络操作。
@@ -79,7 +80,8 @@ func NewClient(configPB []byte, dataDir string) (*Client, error) {
 	if cfg.HeartbeatSec == 0 {
 		cfg.HeartbeatSec = 30
 	}
-	return &Client{cfg: &cfg, dataDir: dataDir, state: conn.StateIdle, platform: commonv1.Platform_PLATFORM_IOS}, nil
+	return &Client{cfg: &cfg, dataDir: dataDir, state: conn.StateIdle, platform: commonv1.Platform_PLATFORM_IOS,
+		groupPages: make(map[string]*groupPageState)}, nil
 }
 
 // SetListener 设置连接状态和事件监听器。

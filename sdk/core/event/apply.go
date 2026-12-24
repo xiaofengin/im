@@ -193,10 +193,53 @@ func (a *StoreApplier) applyChannelPayload(ctx context.Context, ev *eventv1.Even
 			conv.Extra = update.Extra
 		}
 	case eventv1.EventType_EVENT_CHANNEL_OWNER_TRANSFERRED:
-		conv.OwnerUID = ev.GetChannelOwnerTransferred().GetNewOwnerUid()
+		transfer := ev.GetChannelOwnerTransferred()
+		if transfer == nil {
+			return errors.New("event: owner.transferred 缺少载荷")
+		}
+		members, err := a.store.ListGroupMembers(ctx, ev.Cid)
+		if err != nil {
+			return err
+		}
+		var updates []store.GroupMember
+		for i := range members {
+			if members[i].UID == transfer.OldOwnerUid {
+				members[i].Role = 1
+				updates = append(updates, members[i])
+			} else if members[i].UID == transfer.NewOwnerUid {
+				members[i].Role = 3
+				updates = append(updates, members[i])
+			}
+		}
+		if len(updates) > 0 {
+			if err := a.store.UpsertGroupMembers(ctx, updates); err != nil {
+				return err
+			}
+		}
+		conv.OwnerUID = transfer.NewOwnerUid
+		if a.uid == transfer.OldOwnerUid {
+			conv.MyRole = 1
+		}
+		if a.uid == transfer.NewOwnerUid {
+			conv.MyRole = 3
+		}
 	case eventv1.EventType_EVENT_CHANNEL_DISMISSED:
 		conv.Status = 2
 	case eventv1.EventType_EVENT_MEMBER_ADDED:
+		existing, err := a.store.ListGroupMembers(ctx, ev.Cid)
+		if err != nil {
+			return err
+		}
+		known := make(map[string]bool, len(existing))
+		for _, member := range existing {
+			known[member.UID] = true
+		}
+		for _, member := range ev.GetMembersAdded().GetMembers() {
+			if member != nil && !known[member.Uid] {
+				conv.MemberCount++
+				known[member.Uid] = true
+			}
+		}
 		if err := a.applyMembersAdded(ctx, ev); err != nil {
 			return err
 		}
@@ -207,7 +250,19 @@ func (a *StoreApplier) applyChannelPayload(ctx context.Context, ev *eventv1.Even
 			}
 		}
 	case eventv1.EventType_EVENT_MEMBER_REMOVED:
+		existing, err := a.store.ListGroupMembers(ctx, ev.Cid)
+		if err != nil {
+			return err
+		}
+		known := make(map[string]bool, len(existing))
+		for _, member := range existing {
+			known[member.UID] = true
+		}
 		for _, uid := range ev.GetMembersRemoved().GetUids() {
+			if known[uid] {
+				conv.MemberCount--
+				delete(known, uid)
+			}
 			if err := a.store.DeleteGroupMember(ctx, ev.Cid, uid); err != nil {
 				return err
 			}
@@ -229,9 +284,20 @@ func (a *StoreApplier) applyChannelPayload(ctx context.Context, ev *eventv1.Even
 		if update.Uid == a.uid {
 			conv.MyRole, conv.MyMutedUntil = member.Role, member.MutedUntil
 		}
-		return a.store.UpsertGroupMembers(ctx, []store.GroupMember{*member})
+		if err := a.store.UpsertGroupMembers(ctx, []store.GroupMember{*member}); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("event: 不支持的频道事件类型 %s", ev.Type)
+	}
+	if conv.MemberCount < 0 {
+		conv.MemberCount = 0
+	}
+	if ev.Type == eventv1.EventType_EVENT_MEMBER_ADDED || ev.Type == eventv1.EventType_EVENT_MEMBER_REMOVED ||
+		ev.Type == eventv1.EventType_EVENT_MEMBER_UPDATED {
+		if err := a.store.AdvanceMemberVersion(ctx, ev.Cid, ev.ChannelSeq); err != nil {
+			return err
+		}
 	}
 	conv.UpdatedAt = ev.CreatedAt
 	return nil
