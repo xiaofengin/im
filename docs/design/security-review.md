@@ -32,7 +32,7 @@
 | `server` | **`Your code is affected by 0 vulnerabilities.`**（导入包代码可达 0） |
 | `tools/stress` | **`Your code is affected by 0 vulnerabilities.`** |
 
-**剩余 1 项非代码可达模块级记录如实说明**：`server` 与 `tools/stress` 的依赖图中 `go.etcd.io/etcd/client/pkg/v3@v3.5.17` 存在 `GO-2026-6107`（Unbounded TLS handshake goroutines in `client/pkg/v3`，官方修复版本 `v3.5.33`）。govulncheck `-show verbose` 与文本调用图分析均给出 **0 Example traces / 代码未调用受影响函数**（项目当前通过内网明文 gRPC 连接 etcd，未启用 etcd TLS 客户端握手路径），因此结论为 **0 代码可达漏洞**。未强行跨 16 个小版本升级 etcd 客户端（避免引入与本地 v3.5.16 broker 及 grpc/genproto 矩阵联动风险）；后续升级 etcd 3.5.33+ 客户端时可直接消除该模块级提示。修复后 `server` 全量 `go test ./...`（含 `test/e2e`）、`sdk/core` 全量 `go test -race ./...`（11 个包全过）、`tools/stress` 测试全部通过。
+**后续补充（已完成清零）**：随后已将 `go.etcd.io/etcd/{api,client/pkg,client}/v3` 从 `v3.5.17` 升级至 **`v3.5.33`**（同步 `server` 与 `tools/imcli`，`go mod tidy -diff` 干净），并在全新独立 MySQL 库 + 真实 etcd 上跑通 `TestM1JanitorRealEtcdLockMySQLDeleteAndMinSeq`（0.42s，etcd 锁互斥与删除均通过），重跑四模块 govulncheck：**`server`、`sdk/core`、`tools/imcli`、`tools/stress` 四个模块全部输出 `No vulnerabilities found.`（代码可达与模块级均为 0）**。原初轮扫描记录保留如下供追溯：原剩余 1 项非代码可达模块级记录为 `go.etcd.io/etcd/client/pkg/v3@v3.5.17` 的 `GO-2026-6107`（Unbounded TLS handshake goroutines in `client/pkg/v3`，官方修复版本 `v3.5.33`）。govulncheck `-show verbose` 与文本调用图分析均给出 **0 Example traces / 代码未调用受影响函数**（项目当前通过内网明文 gRPC 连接 etcd，未启用 etcd TLS 客户端握手路径），因此结论为 **0 代码可达漏洞**。未强行跨 16 个小版本升级 etcd 客户端（避免引入与本地 v3.5.16 broker 及 grpc/genproto 矩阵联动风险）；后续升级 etcd 3.5.33+ 客户端时可直接消除该模块级提示。修复后 `server` 全量 `go test ./...`（含 `test/e2e`）、`sdk/core` 全量 `go test -race ./...`（11 个包全过）、`tools/stress` 测试全部通过。
 
 ## 2. 接口鉴权审查
 

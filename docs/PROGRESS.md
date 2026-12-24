@@ -237,3 +237,7 @@ M5 定义为「推送、数据保留完成，功能冻结」。数据保留（P1
 
 - **M6（压测和故障演练达标，两种部署形态都验证通过）**：P13 的压测、重连风暴、六类故障演练、监控大盘与告警、Helm 与单机部署包、滚动零丢失演练、安全审查与 8C16G 单机验证均已完成并独立提交推送。已知硬件/拓扑限制均已如实记录：本机 macOS 单宿主 20 万连接受全机 `kern.maxfiles` 硬限制（P13-2 峰值 114,843，10 万实测零失败）；Redis/MySQL 主从与 Kafka 多副本切换因本地单节点拓扑以实例中断替代（P13-5）。K8s Helm 与单机 docker-compose 两种部署形态均已完成真实部署、升级与回滚验证。
 - **M7（灰度上线）**：本地可交付的生产配置基线/核对清单、canary 灰度模板、员工灰度与阶梯放量门禁方案、回滚预案及本地 K8s/单机真实回滚演练全部完成；生产环境部署（P14-1 主体）、真实内部员工灰度（P14-2 主体）、真实外部流量百分比与每级 ≥24h 放量（P14-3 主体）、生产环境正式回滚演练（P14-4 生产部分）均因外部生产资源、账号/硬件与客观日历时间未具备而未执行，已逐项明确标注阻塞且未伪造通过。
+
+## 补充验证：govulncheck 模块级告警清零
+
+应后续检查要求，将 `go.etcd.io/etcd/api/v3`、`client/pkg/v3`、`client/v3` 由 `v3.5.17` 统一升至官方修复 `GO-2026-6107` 的 `v3.5.33`（`server` 与 `tools/imcli` 同步 `go mod tidy`，四模块依赖一致）。升级后受影响单测 `internal/store/...`、`internal/retention`、`pkg/snowflake/...`、`internal/app` 在 `-race` 下全过；真实 etcd v3.5.16 服务端兼容性经独立空库集成测试 `TestM1JanitorRealEtcdLockMySQLDeleteAndMinSeq` 验证 **0.42s PASS**（初次在默认 dev `im` 库失败已查明原因：压测种子累计了 526,249 个 `channels` 行，janitor 逐会话扫描超出测试硬编码 40s 超时，换全新空库即刻通过，与 etcd 客户端版本无关；临时库已清理）。四个模块 `govulncheck ./...` 最终结果全部为 **`No vulnerabilities found.`**（此前 4 处已清零 + 本次最后 1 条非代码可达模块级提示也彻底消除）。`docs/design/security-review.md` 已同步更新。
