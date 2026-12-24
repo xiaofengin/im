@@ -1,0 +1,30 @@
+name: im_flutter_sdk
+description: IM Flutter SDK plugin backed by Go Core over Pigeon channels with protobuf payloads.
+version: 0.1.0
+publish_to: "none"
+
+environment:
+  sdk: ^3.12.0
+  flutter: '>=3.22.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  plugin_platform_interface: 2.1.8
+  protobuf: ^6.1.0
+  meta: 1.18.0
+  fixnum: ^1.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  pigeon: 31.1.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.xiaofeng.im_flutter_sdk
+        pluginClass: ImFlutterSdkPlugin
+      ios:
+        pluginClass: ImFlutterSdkPlugin
