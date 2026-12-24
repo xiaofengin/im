@@ -1,0 +1,6 @@
+rootProject.name = 'IMSdk'
+include ':imcore-go'
+include ':imcore'
+if (file('app/build.gradle').exists()) {
+    include ':app'
+}

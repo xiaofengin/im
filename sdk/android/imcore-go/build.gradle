@@ -1,0 +1,4 @@
+// 官方推荐的本地 AAR 包装模块：将 gomobile 产物作为独立依赖导出，避免库模块嵌套 AAR 丢 jni。
+def aarFile = file('IMCore.aar')
+configurations { create('default') }
+artifacts.add('default', aarFile)

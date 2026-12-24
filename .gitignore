@@ -21,7 +21,7 @@ vendor/
 *.framework
 sdk/ios/build/
 sdk/android/.gradle/
-sdk/android/build/
+build/
 sdk/android/local.properties
 sdk/flutter/.dart_tool/
 sdk/flutter/build/
