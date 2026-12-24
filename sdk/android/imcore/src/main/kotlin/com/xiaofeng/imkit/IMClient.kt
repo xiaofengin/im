@@ -278,7 +278,7 @@ class IMClient internal constructor(
         return IMConversation.fromBytes(runOnMain { cb -> bridge.createGroup(w.toByteArray(), cb) })
     }
 
-    suspend fun updateGroup(cid: String, name: String = "", avatar: String = "", notice: String = "", inviteMode: Int = 0): IMConversation {
+    suspend fun updateGroup(cid: String, name: String = "", avatar: String = "", notice: String = "", inviteMode: Int = 0) {
         val w = ProtoWriter().apply {
             putString(1, cid)
             if (name.isNotEmpty()) putString(2, name)
@@ -286,7 +286,7 @@ class IMClient internal constructor(
             if (notice.isNotEmpty()) putString(4, notice)
             if (inviteMode > 0) putVarint(5, inviteMode.toLong())
         }
-        return IMConversation.fromBytes(runOnMain { cb -> bridge.updateGroup(w.toByteArray(), cb) })
+        runOnMain { cb -> bridge.updateGroup(w.toByteArray(), cb) }
     }
 
     suspend fun dismissGroup(cid: String) {

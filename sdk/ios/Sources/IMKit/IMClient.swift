@@ -389,15 +389,14 @@ public final class IMClient {
         return IMConversation(data: data)
     }
 
-    public func updateGroup(cid: String, name: String = "", avatar: String = "", notice: String = "", inviteMode: UInt32 = 0) async throws -> IMConversation {
+    public func updateGroup(cid: String, name: String = "", avatar: String = "", notice: String = "", inviteMode: UInt32 = 0) async throws {
         var w = ProtoWriter()
         w.putString(1, cid)
         if !name.isEmpty { w.putString(2, name) }
         if !avatar.isEmpty { w.putString(3, avatar) }
         if !notice.isEmpty { w.putString(4, notice) }
         if inviteMode > 0 { w.putVarint(5, UInt64(inviteMode)) }
-        let data = try await invoke { [raw] cb in raw.updateGroup(w.data, cb: cb) }
-        return IMConversation(data: data)
+        try await invokeVoid { [raw] cb in raw.updateGroup(w.data, cb: cb) }
     }
 
     public func dismissGroup(cid: String) async throws {

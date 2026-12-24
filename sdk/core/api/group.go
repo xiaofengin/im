@@ -24,7 +24,7 @@ type groupPageState struct {
 func (c *Client) doGroupRequest(cmd framev1.Cmd, req, resp proto.Message, cb Callback, after func() error) {
 	go func() {
 		if err := c.conn.Request(context.Background(), cmd, req, resp); err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		if after != nil {

@@ -29,7 +29,7 @@ func (c *Client) GetConversations(reqPB []byte, cb Callback) {
 	go func() {
 		resp, err := c.business.GetConversations(context.Background(), &req)
 		if err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		success(cb, resp)
@@ -46,7 +46,7 @@ func (c *Client) GetConversation(reqPB []byte, cb Callback) {
 	go func() {
 		resp, err := c.business.GetConversation(context.Background(), req.Cid)
 		if err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		success(cb, resp)
@@ -102,7 +102,7 @@ func (c *Client) GetMessagesLocal(reqPB []byte, cb Callback) {
 			CID: req.Cid, AnchorSeq: req.AnchorSeq, Direction: directionString(req.Direction), Limit: int(req.Limit),
 		})
 		if err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		success(cb, &syncv1.GetMessagesResp{Messages: toProtoMessages(messages)})
@@ -119,7 +119,7 @@ func (c *Client) GetMessagesRemote(reqPB []byte, cb Callback) {
 	go func() {
 		resp := &syncv1.GetMessagesResp{}
 		if err := c.conn.Request(context.Background(), framev1.Cmd_CMD_GET_MESSAGES, &req, resp); err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		if err := c.sync.SaveMessages(context.Background(), resp.Messages); err != nil {
@@ -171,7 +171,7 @@ func (c *Client) EditMessage(reqPB []byte, cb Callback) {
 	go func() {
 		resp := &messagev1.EditMsgResp{}
 		if err := c.conn.Request(context.Background(), framev1.Cmd_CMD_EDIT_MSG, &req, resp); err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		st, err := c.localStore()
@@ -196,7 +196,7 @@ func (c *Client) RecallMessage(reqPB []byte, cb Callback) {
 	go func() {
 		resp := &messagev1.RecallMsgResp{}
 		if err := c.conn.Request(context.Background(), framev1.Cmd_CMD_RECALL_MSG, &req, resp); err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		st, err := c.localStore()
@@ -221,7 +221,7 @@ func (c *Client) DeleteMessage(reqPB []byte, cb Callback) {
 	go func() {
 		resp := &messagev1.DeleteMsgResp{}
 		if err := c.conn.Request(context.Background(), framev1.Cmd_CMD_DELETE_MSG, &req, resp); err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		st, err := c.localStore()
@@ -255,7 +255,7 @@ func (c *Client) ClearHistory(reqPB []byte, cb Callback) {
 	go func() {
 		resp := &messagev1.ClearHistoryResp{}
 		if err := c.conn.Request(context.Background(), framev1.Cmd_CMD_CLEAR_HISTORY, &req, resp); err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		st, err := c.localStore()
@@ -280,7 +280,7 @@ func (c *Client) MarkRead(reqPB []byte, cb Callback) {
 	go func() {
 		resp, err := c.business.MarkRead(context.Background(), req.Cid, req.Seq)
 		if err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		success(cb, resp)
@@ -296,7 +296,7 @@ func (c *Client) SetConversationPinned(reqPB []byte, cb Callback) {
 	}
 	go func() {
 		if err := c.business.SetConversationPinned(context.Background(), req.Cid, req.Pinned); err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		success(cb, nil)
@@ -312,7 +312,7 @@ func (c *Client) SetConversationMuted(reqPB []byte, cb Callback) {
 	}
 	go func() {
 		if err := c.business.SetConversationMuted(context.Background(), req.Cid, req.Muted); err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		success(cb, nil)
@@ -332,7 +332,7 @@ func (c *Client) SearchLocal(reqPB []byte, cb Callback) {
 			MsgType: int(req.MsgType), Before: req.Before, After: req.After, Limit: int(req.Limit),
 		})
 		if err != nil {
-			fail(cb, 1001, err)
+			failRPC(cb, 1001, err)
 			return
 		}
 		success(cb, &syncv1.GetMessagesResp{Messages: toProtoMessages(messages)})
