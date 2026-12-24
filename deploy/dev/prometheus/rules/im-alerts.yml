@@ -73,7 +73,7 @@
       "rules": [
         {
           "alert": "ImKafkaLagGrowing",
-          "expr": "(sum by (group) (im_kafka_consumer_lag) > 5000) and (predict_linear(sum by (group) (im_kafka_consumer_lag[15m]), 1800) > 20000)",
+          "expr": "(sum by (group) (im_kafka_consumer_lag) > 5000) and (predict_linear((sum by (group) (im_kafka_consumer_lag))[15m:1m], 1800) > 20000)",
           "for": "15m",
           "labels": {"severity": "warning", "team": "im"},
           "annotations": {
