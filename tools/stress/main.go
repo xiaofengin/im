@@ -281,7 +281,7 @@ func main() {
 
 	// 重连监督循环（贯穿全程，直至 ctx 取消）
 	if *autoReconnect {
-		go reconnectLoop(ctx, slots, slotURLs, slotClients, slotLocalIP, slotLocalPort, tokens, *uidPrefix, *groupPrefix, *conns, m, maxInt(*reconnectRate, 16))
+		go reconnectLoop(ctx, slots, wsURLs, slotURLs, slotClients, slotLocalIP, slotLocalPort, tokens, *uidPrefix, *groupPrefix, *conns, m, maxInt(*reconnectRate, 16))
 	}
 
 	// 预热期：维持连接，不开发送 worker
@@ -488,7 +488,7 @@ func isConnClosed(c *StressConn) bool {
 	}
 }
 
-func reconnectLoop(ctx context.Context, slots []atomic.Pointer[StressConn], slotURLs []string, slotClients []*http.Client, slotLocalIP []string, slotLocalPort []int, tokens []string, uidPrefix, groupPrefix string, targetConns int, m *connMetrics, maxConcurrent int) {
+func reconnectLoop(ctx context.Context, slots []atomic.Pointer[StressConn], allURLs []string, slotURLs []string, slotClients []*http.Client, slotLocalIP []string, slotLocalPort []int, tokens []string, uidPrefix, groupPrefix string, targetConns int, m *connMetrics, maxConcurrent int) {
 	if maxConcurrent < 1 {
 		maxConcurrent = 1
 	}
@@ -535,13 +535,17 @@ func reconnectLoop(ctx context.Context, slots []atomic.Pointer[StressConn], slot
 					}
 					failCount := 0
 					for ctx.Err() == nil {
-						nc, err := dialAuth(ctx, slotURLs[idx], tokens[idx], userID(uidPrefix, idx), fmt.Sprintf("sdev-%s-%06d", uidPrefix, idx), slotClients[idx], m, slotLocalIP[idx], slotLocalPort[idx])
+						failCount++
+						targetURL := slotURLs[idx]
+						if len(allURLs) > 1 {
+							targetURL = allURLs[(idx+failCount-1)%len(allURLs)] // 首次尝试原槽位，失败后轮换其他网关 URL
+						}
+						nc, err := dialAuth(ctx, targetURL, tokens[idx], userID(uidPrefix, idx), fmt.Sprintf("sdev-%s-%06d", uidPrefix, idx), slotClients[idx], m, slotLocalIP[idx], slotLocalPort[idx])
 						if err == nil {
 							m.Reconnects.Add(1)
 							slots[idx].Store(nc)
 							return
 						}
-						failCount++
 						// 准入拒绝（4010 retry_after）或服务端迁移（4011 spread）严格按服务端提示退避
 						var waitDur time.Duration
 						var che *closeHintError
