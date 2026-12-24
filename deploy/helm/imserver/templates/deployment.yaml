@@ -1,0 +1,150 @@
+{{- range $name, $role := .Values.roles }}
+{{- if $role.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "imserver.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "imserver.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+spec:
+  replicas: {{ $role.replicaCount }}
+  minReadySeconds: {{ default 0 $role.minReadySeconds }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: {{ $role.strategy.maxSurge | default 1 }}
+      maxUnavailable: {{ $role.strategy.maxUnavailable | default 0 }}
+  selector:
+    matchLabels:
+      {{- include "imserver.roleSelectorLabels" (dict "root" $ "name" $name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "imserver.labels" $ | nindent 8 }}
+        app.kubernetes.io/component: {{ $name }}
+      annotations:
+        checksum/config: {{ include "imserver.configContent" $ | sha256sum }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: {{ include "imserver.serviceAccountName" $ }}
+      terminationGracePeriodSeconds: {{ $role.terminationGracePeriodSeconds }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: imserver
+          image: {{ include "imserver.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: ["/app/imserver"]
+          args:
+            - --config=/etc/im/config/config.json
+            - --roles={{ $name }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+            {{- if eq $name "gateway" }}
+            - name: ws
+              containerPort: 8080
+              protocol: TCP
+            - name: grpc
+              containerPort: 9091
+              protocol: TCP
+            {{- else if eq $name "api" }}
+            - name: http
+              containerPort: 8081
+              protocol: TCP
+            {{- end }}
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- with $.Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with $role.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if gt (int (default 0 $role.preStopSleepSeconds)) 0 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep {{ $role.preStopSleepSeconds }}"]
+          {{- end }}
+          readinessProbe:
+            {{- if eq $name "gateway" }}
+            httpGet: { path: /healthz, port: ws, scheme: HTTP }
+            {{- else if eq $name "api" }}
+            httpGet: { path: /healthz, port: http, scheme: HTTP }
+            {{- else }}
+            tcpSocket: { port: metrics }
+            {{- end }}
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            {{- if eq $name "gateway" }}
+            httpGet: { path: /healthz, port: ws, scheme: HTTP }
+            {{- else if eq $name "api" }}
+            httpGet: { path: /healthz, port: http, scheme: HTTP }
+            {{- else }}
+            tcpSocket: { port: metrics }
+            {{- end }}
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          startupProbe:
+            tcpSocket: { port: metrics }
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            {{- toYaml $role.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/im/config
+              readOnly: true
+            - name: jwt-keys
+              mountPath: /etc/im/keys
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "imserver.fullname" $ }}-config
+        - name: jwt-keys
+          secret:
+            secretName: {{ include "imserver.jwtSecretName" $ }}
+        - name: tmp
+          emptyDir: {}
+      {{- with $role.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $role.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $role.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}

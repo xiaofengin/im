@@ -1,0 +1,23 @@
+IM 服务端已安装到命名空间 {{ .Release.Namespace }}（Release: {{ .Release.Name }}）。
+
+角色拆分：
+{{- range $name, $role := .Values.roles }}
+  {{- if $role.enabled }}
+  - {{ $name }}: Deployment/{{ include "imserver.fullname" $ }}-{{ $name }}（replicas={{ $role.replicaCount }}）
+  {{- end }}
+{{- end }}
+
+数据库迁移：pre-install/pre-upgrade hook Job 自动执行 `--migrate=up`（可通过 migration.enabled=false 关闭）。
+
+访问入口：
+- 网关 WebSocket Service：{{ include "imserver.fullname" . }}-gateway:8080（路径 /ws）
+- REST API Service：{{ include "imserver.fullname" . }}-api:8081（路径 /api/v1/...）
+{{- if .Values.ingress.enabled }}
+- Ingress 已启用，请确认 hosts 与 TLS 证书配置。
+{{- else }}
+- Ingress 未启用；如需公网入口可设置 ingress.enabled=true 或为 gateway Service 配置 LoadBalancer。
+{{- end }}
+
+重要提醒：
+1. JWT 私钥/公钥与 mysql.dsn、upload 凭据默认为占位值，生产部署请通过 jwt.existingSecret 或 --set-file 注入真实密钥，并用 extraEnv 的 secretKeyRef 注入 IM_MYSQL_DSN / IM_API_KEYS。
+2. 网关默认 terminationGracePeriodSeconds=180s（大于 120s shutdown_timeout + 30s role_stop_timeout），preStop sleep 后进程收 SIGTERM 发 4011 spread 让客户端平滑迁移。

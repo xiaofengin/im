@@ -1,0 +1,10 @@
+apiVersion: v2
+name: imserver
+description: IM 服务端 Helm Chart（按 gateway/logic/push/webhook/api/janitor 角色拆分 Deployment，支持 HPA、PDB、优雅下线与 pre-install/pre-upgrade 数据库迁移）
+type: application
+version: 0.1.0
+appVersion: "latest"
+keywords:
+  - im
+  - websocket
+  - messaging

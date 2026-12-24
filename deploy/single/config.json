@@ -1,0 +1,74 @@
+{
+  "server": {
+    "name": "im-single",
+    "shutdown_timeout": "120s",
+    "role_stop_timeout": "30s"
+  },
+  "log": {
+    "level": "info",
+    "format": "json"
+  },
+  "mysql": {
+    "dsn": "im:im123456@tcp(mysql:3306)/im?parseTime=true&charset=utf8mb4&loc=Local&interpolateParams=true",
+    "max_open_conns": 200,
+    "max_idle_conns": 50,
+    "interpolate_params": true
+  },
+  "redis": {
+    "addr": "redis:6379"
+  },
+  "kafka": {
+    "brokers": ["kafka:9092"]
+  },
+  "etcd": {
+    "endpoints": ["etcd:2379"]
+  },
+  "jwt": {
+    "issuer": "im",
+    "private_key": "/etc/im/keys/jwt_private.pem",
+    "public_key": "/etc/im/keys/jwt_public.pem",
+    "access_ttl": "24h"
+  },
+  "snowflake": {
+    "node_id": -1,
+    "etcd_lease_ttl": "30s"
+  },
+  "gateway": {
+    "id": "",
+    "listen": {
+      "ws": ":8080",
+      "grpc": ":9091",
+      "advertise": ""
+    },
+    "heartbeat_sec": 30,
+    "idle_timeout": "90s",
+    "admit": {
+      "handshake_rate": 2000,
+      "handshake_burst": 2000
+    }
+  },
+  "api": {
+    "listen": ":8081",
+    "keys": {},
+    "rate_per_second": 50,
+    "rate_burst": 100
+  },
+  "upload": {
+    "endpoint": "http://minio:9000",
+    "public_endpoint": "http://127.0.0.1:9000",
+    "access_key": "minioadmin",
+    "secret_key": "minioadmin",
+    "bucket": "im-attachments",
+    "region": "us-east-1"
+  },
+  "observability": {
+    "metrics": {
+      "enabled": true,
+      "addr": ":9090"
+    }
+  },
+  "retention": {
+    "run_at": "04:00",
+    "batch_size": 2000
+  }
+}

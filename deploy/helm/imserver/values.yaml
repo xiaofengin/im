@@ -1,0 +1,292 @@
+image:
+  repository: im/imserver
+  tag: ""          # 留空使用 Chart appVersion
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# 迁移 Job（Helm hook：pre-install, pre-upgrade）在升级工作负载前执行 --migrate=up。
+# SQL 迁移脚本已内嵌进二进制，向后兼容滚动发布。
+migration:
+  enabled: true
+
+# 挂载配置文件后，进程内 config.Store.Watch 支持非敏感字段热更新；
+# deployment 额外带 checksum/config 注解，改配置时自动触发滚动重启。
+config:
+  server:
+    name: im
+    region: default
+    shutdown_timeout: 120s
+    role_stop_timeout: 30s
+  log:
+    level: info
+    format: json
+  mysql:
+    dsn: "im:CHANGE_ME@tcp(mysql.middleware:3306)/im?parseTime=true&charset=utf8mb4&loc=Local&interpolateParams=true"
+    max_open_conns: 200
+    max_idle_conns: 50
+    interpolate_params: true
+    conn_max_lifetime: 5m
+    conn_max_idle_time: 2m
+  redis:
+    addr: "redis.middleware:6379"
+    password: ""
+    db: 0
+  kafka:
+    brokers:
+      - "kafka.middleware:9092"
+  etcd:
+    endpoints:
+      - "etcd.middleware:2379"
+    prefix: "/im"
+    register_ttl: 15s
+  jwt:
+    issuer: im
+    private_key: /etc/im/keys/jwt_private.pem
+    public_key: /etc/im/keys/jwt_public.pem
+    access_ttl: 24h
+  snowflake:
+    node_id: -1            # -1 表示通过 etcd 租约自动分配唯一节点号，多副本安全
+    etcd_lease_ttl: 30s
+  multi_device:
+    limits:
+      mobile: 1
+      desktop: 2
+      web: 5
+    mode: kick
+  gateway:
+    id: ""                 # 留空自动取 hostname（K8s 下为 Pod 名，天然唯一）
+    listen:
+      ws: ":8080"
+      grpc: ":9091"
+      advertise: ""
+    heartbeat_sec: 30
+    idle_timeout: 90s
+    drain:
+      batch_size: 1000
+      batch_interval: 100ms
+      spread: 30s
+      wait_timeout: 15s
+  logic:
+    id: ""
+    listen: ":9100"
+  api:
+    listen: ":8081"
+    keys: {}               # 生产建议通过 extraEnv 注入 IM_API_KEYS（格式 keyid:secret,...）
+    rate_per_second: 50
+    rate_burst: 100
+  observability:
+    metrics:
+      enabled: true
+      addr: ":9090"
+    tracing:
+      enabled: false
+  upload:
+    endpoint: "http://minio.middleware:9000"
+    public_endpoint: ""
+    access_key: "minioadmin"
+    secret_key: "CHANGE_ME"
+    bucket: "im-attachments"
+    region: "us-east-1"
+  push: {}
+  retention:
+    run_at: "04:00"
+    batch_size: 2000
+
+jwt:
+  # 生产推荐：预先创建 Secret（含 jwt_private.pem / jwt_public.pem 两个 key）后填 existingSecret。
+  existingSecret: ""
+  privateKey: ""           # 未用 existingSecret 时内联 PEM（可由 --set-file 注入）
+  publicKey: ""
+
+# 注入敏感环境变量（优先级高于配置文件），支持 secretKeyRef。
+# 示例：
+# extraEnv:
+#   - name: IM_MYSQL_DSN
+#     valueFrom: { secretKeyRef: { name: im-db, key: dsn } }
+#   - name: IM_API_KEYS
+#     valueFrom: { secretKeyRef: { name: im-api-keys, key: keys } }
+extraEnv: []
+
+serviceAccountAnnotations: {}
+
+# 角色拆分：每个角色独立 Deployment（args 传 --roles=<name>）。
+# gateway 默认 180s 优雅期覆盖 120s shutdown_timeout + 30s role_stop_timeout + preStop 10s；
+# preStop 先 sleep 等待 K8s Endpoints/SLB 摘除传播，进程再收 SIGTERM 发 4011 spread 让客户端平滑迁移。
+roles:
+  gateway:
+    enabled: true
+    replicaCount: 2
+    minReadySeconds: 5
+    terminationGracePeriodSeconds: 180
+    preStopSleepSeconds: 10
+    strategy:
+      maxSurge: 1
+      maxUnavailable: 0
+    service:
+      type: ClusterIP
+      port: 8080
+      annotations: {}
+    resources:
+      requests: { cpu: 500m, memory: 512Mi }
+      limits: { cpu: "4", memory: 2Gi }
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 60
+      targetMemoryUtilizationPercentage: 70
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    extraEnv: []
+
+  logic:
+    enabled: true
+    replicaCount: 2
+    minReadySeconds: 5
+    terminationGracePeriodSeconds: 60
+    preStopSleepSeconds: 5
+    strategy:
+      maxSurge: 1
+      maxUnavailable: 0
+    resources:
+      requests: { cpu: 500m, memory: 512Mi }
+      limits: { cpu: "4", memory: 2Gi }
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 65
+      targetMemoryUtilizationPercentage: 75
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    extraEnv: []
+
+  api:
+    enabled: true
+    replicaCount: 2
+    minReadySeconds: 5
+    terminationGracePeriodSeconds: 60
+    preStopSleepSeconds: 5
+    strategy:
+      maxSurge: 1
+      maxUnavailable: 0
+    service:
+      type: ClusterIP
+      port: 8081
+      annotations: {}
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { cpu: "2", memory: 1Gi }
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    extraEnv: []
+
+  push:
+    enabled: true
+    replicaCount: 1
+    minReadySeconds: 0
+    terminationGracePeriodSeconds: 60
+    preStopSleepSeconds: 0
+    strategy:
+      maxSurge: 1
+      maxUnavailable: 0
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { cpu: "1", memory: 1Gi }
+    hpa:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 70
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    extraEnv: []
+
+  webhook:
+    enabled: true
+    replicaCount: 1
+    minReadySeconds: 0
+    terminationGracePeriodSeconds: 60
+    preStopSleepSeconds: 0
+    strategy:
+      maxSurge: 1
+      maxUnavailable: 0
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { cpu: "1", memory: 1Gi }
+    hpa:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 70
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    extraEnv: []
+
+  janitor:
+    enabled: true
+    replicaCount: 1
+    minReadySeconds: 0
+    terminationGracePeriodSeconds: 90
+    preStopSleepSeconds: 0
+    strategy:
+      maxSurge: 0
+      maxUnavailable: 1
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: "1", memory: 512Mi }
+    hpa:
+      enabled: false
+    pdb:
+      enabled: false
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    extraEnv: []
+
+ingress:
+  enabled: false
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+  hosts:
+    - host: im.example.com
+      paths:
+        - { path: /ws, pathType: Prefix, target: gateway }
+        - { path: /api, pathType: Prefix, target: api }
+  tls: []

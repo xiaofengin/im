@@ -85,3 +85,5 @@ xcuserdata/
 .codex/
 .claude/settings.local.json
 buf.lock.local
+deploy/single/backup/
+deploy/single/releases/

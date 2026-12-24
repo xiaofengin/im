@@ -198,16 +198,30 @@ sdk-flutter: ## 生成 Flutter protobuf 与 pigeon 代码（P11-10）
 # ---------- 部署与压测 ----------
 
 .PHONY: deploy-single
-deploy-single: build ## 构建单机部署包（P13-8）
-	@mkdir -p $(ROOT)/dist/single
-	@cp $(BIN_DIR)/imserver $(ROOT)/dist/single/
-	@cp $(ROOT)/deploy/single/docker-compose.yml $(ROOT)/dist/single/
-	@cp -R $(ROOT)/deploy/single/nginx $(ROOT)/dist/single/ 2>/dev/null || true
-	@echo "单机部署包已输出到 $(ROOT)/dist/single"
+deploy-single: ## 构建单机部署包（含静态二进制、compose、脚本、配置与文档）
+	@rm -rf $(ROOT)/dist/single
+	@mkdir -p $(ROOT)/dist/single/scripts $(ROOT)/dist/single/nginx
+	cd $(SERVER_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$(or $(LINUX_GOARCH),$(shell go env GOARCH)) go build -trimpath -ldflags="-s -w" -o $(ROOT)/dist/single/imserver ./cmd/imserver
+	cp $(ROOT)/deploy/single/docker-compose.yml $(ROOT)/deploy/single/Dockerfile.runtime $(ROOT)/deploy/single/config.json $(ROOT)/dist/single/
+	cp $(ROOT)/deploy/single/.env.example $(ROOT)/dist/single/
+	cp $(ROOT)/deploy/single/scripts/*.sh $(ROOT)/dist/single/scripts/
+	chmod 0755 $(ROOT)/dist/single/scripts/*.sh
+	cp -R $(ROOT)/deploy/single/nginx $(ROOT)/dist/single/
+	cp $(ROOT)/deploy/single/README.md $(ROOT)/dist/single/
+	@echo "单机部署包已输出到 $(ROOT)/dist/single（可执行 make deploy-single-tar 生成 tar.gz）"
+
+.PHONY: deploy-single-tar
+deploy-single-tar: deploy-single ## 打包单机部署包 tar.gz
+	tar czf $(ROOT)/dist/im-single-deploy-$(VERSION).tar.gz -C $(ROOT)/dist single
+	@echo "已生成 $(ROOT)/dist/im-single-deploy-$(VERSION).tar.gz"
 
 .PHONY: helm-package
-helm-package: ## 打包 Helm Chart（P13-8）
-	@echo "待 P13-8 实现：helm package deploy/helm/im"
+helm-package: ## 打包 Helm Chart 到 dist/
+	@command -v helm >/dev/null || { echo "缺少 helm：https://helm.sh/docs/intro/install/"; exit 1; }
+	@mkdir -p $(ROOT)/dist
+	helm lint $(ROOT)/deploy/helm/imserver
+	helm package $(ROOT)/deploy/helm/imserver -d $(ROOT)/dist
+	@echo "Helm Chart 已打包到 $(ROOT)/dist"
 
 .PHONY: stress
 stress: ## 运行压测客户端（P13-1），通过 STRESS_ARGS 传递参数

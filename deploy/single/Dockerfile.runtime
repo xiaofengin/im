@@ -1,0 +1,9 @@
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates tzdata \
+    && addgroup -g 10001 im \
+    && adduser -D -u 10001 -G im im \
+    && mkdir -p /var/log/im && chown im:im /var/log/im
+COPY imserver /app/imserver
+USER 10001:10001
+EXPOSE 8080 8081 9090 9091
+ENTRYPOINT ["/app/imserver"]

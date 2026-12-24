@@ -1,0 +1,21 @@
+{{- range $name, $role := .Values.roles }}
+{{- if and $role.enabled $role.pdb $role.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "imserver.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "imserver.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+spec:
+  {{- if $role.pdb.maxUnavailable }}
+  maxUnavailable: {{ $role.pdb.maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ $role.pdb.minAvailable | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "imserver.roleSelectorLabels" (dict "root" $ "name" $name) | nindent 6 }}
+{{- end }}
+{{- end }}
