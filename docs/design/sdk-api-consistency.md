@@ -47,6 +47,7 @@
 | 设角色 / 禁言 / 全员禁言 | `setMemberRole` / `muteMember` / `muteAll` | 同名 | 同名 | 一致（均 Void） |
 | 群详情 / 成员列表 | `getGroup` / `getMembers` | 同名 | 同名 | 字段一致（含 `memberVersion`） |
 | 推送 token | `setPushToken` / `reportAPNSDeviceToken` / `clearPushToken`（provider=`apns`） | `setPushToken` / `IMPushManager`（provider=`fcm`/国内 6 家） | `setPushToken(token, provider)` | 走同一 WS 704 与服务端 `EnsureDevicePush`/`ClearOtherPushTokens` |
+| 推送点击跳转与协调 | `IMPushCoordinator`（`handleNotificationUserInfo` 解析 `cid` → `conversationTaps` AsyncStream 与主线程 `onOpenConversation`；token 并发去重与退避重试） | `IMPushManager.handleNotificationIntent` / `handleNotificationExtras`（`onOpenConversation` 回调与 `buildConversationIntent`） | 原生事件流透传 | 与服务端 P9 下发的 `cid`/`seq`/`badge` 字段对应 |
 
 ## 3. 连接状态整数与关闭码语义（三端一致）
 

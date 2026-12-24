@@ -71,6 +71,18 @@ class IMPushManager private constructor(
 
     var onUploadResult: ((provider: String, token: String, error: String?) -> Unit)? = null
     var onForegroundMessage: ((Map<String, String>) -> Unit)? = null
+    var onOpenConversation: ((String) -> Unit)? = null
+
+    /** 处理宿主从 Intent extras 拿到的通知点击数据：解析 cid 并回调 onOpenConversation。 */
+    fun handleNotificationExtras(extras: Map<String, Any?>): String? =
+        dispatchConversationTap(extras, onOpenConversation)
+
+    /** 处理 Activity 启动 Intent（FCM 后台点击 data 键会自动落到 Intent extras 顶层）。 */
+    fun handleNotificationIntent(intent: Intent?): String? {
+        val cid = conversationIdFromIntent(intent)
+        if (!cid.isNullOrEmpty()) onOpenConversation?.invoke(cid)
+        return cid
+    }
 
     private val customBridges = mutableMapOf<String, (IMPushManager) -> Unit>()
 
@@ -167,6 +179,12 @@ class IMPushManager private constructor(
         intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         return intent
     }
+}
+
+internal fun dispatchConversationTap(extras: Map<String, Any?>, onOpen: ((String) -> Unit)?): String? {
+    val cid = parseConversationId(extras)
+    if (!cid.isNullOrEmpty()) onOpen?.invoke(cid)
+    return cid
 }
 
 fun parseConversationId(extras: Map<String, Any?>): String? {

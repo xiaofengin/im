@@ -1,6 +1,8 @@
 import Foundation
+import UIKit
 import IMKit
 import Combine
+import UserNotifications
 
 @MainActor
 final class AppViewModel: ObservableObject {
@@ -17,6 +19,7 @@ final class AppViewModel: ObservableObject {
     var client: IMClient?
     private var networkMonitor: IMNetworkMonitor?
     private var lifecycle: IMLifecycleCoordinator?
+    private var pushCoordinator: IMPushCoordinator?
     private var eventTask: Task<Void, Never>?
     private var stateTask: Task<Void, Never>?
     private var demoAutoLoginDone = false
@@ -87,6 +90,21 @@ final class AppViewModel: ObservableObject {
             try await client.login(uid: uid)
             isLoggedIn = true
             connectionStateText = "已登录（uid=\(uid)）"
+            let pc = IMPushCoordinator(client: client)
+            pc.onOpenConversation = { [weak self] cid in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.refreshConversations()
+                    self.demoOpenCID = cid
+                }
+            }
+            pushCoordinator = pc
+            AppDelegate.deviceTokenHandler = { [weak pc] data in pc?.didRegisterForRemoteNotifications(deviceToken: data) }
+            AppDelegate.notificationTapHandler = { [weak pc] info in pc?.handleNotificationUserInfo(info) }
+            Task { @MainActor in
+                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
+                UIApplication.shared.registerForRemoteNotifications()
+            }
             await refreshConversations()
         } catch let err as IMError {
             errorText = "登录失败（\(err.code)）：\(err.message)"
@@ -100,6 +118,10 @@ final class AppViewModel: ObservableObject {
         try? await client.logout()
         networkMonitor?.stop()
         lifecycle?.stop()
+        AppDelegate.deviceTokenHandler = nil
+        AppDelegate.notificationTapHandler = nil
+        pushCoordinator?.stop()
+        pushCoordinator = nil
         eventTask?.cancel()
         stateTask?.cancel()
         self.client = nil

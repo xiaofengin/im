@@ -122,4 +122,21 @@ class IMPlatformPushUnitTest {
         assertEquals("g:99", parseConversationId(mapOf("payload" to "{\"title\":\"hi\",\"cid\":\"g:99\"}")))
         assertNull(parseConversationId(mapOf("foo" to "bar")))
     }
+
+    @Test
+    fun handleNotificationExtrasCallbackAndEdgeCases() {
+        var opened: String? = null
+        val cid = dispatchConversationTap(mapOf("cid" to "s:alice:bob")) { opened = it }
+        assertEquals("s:alice:bob", cid)
+        assertEquals("s:alice:bob", opened)
+
+        opened = null
+        val cid2 = dispatchConversationTap(mapOf("payload" to "{\"cid\":\"g:88\"}")) { opened = it }
+        assertEquals("g:88", cid2)
+        assertEquals("g:88", opened)
+
+        opened = null
+        assertNull(dispatchConversationTap(mapOf("other" to "x")) { opened = it })
+        assertNull(opened)
+    }
 }
