@@ -290,3 +290,20 @@ ingress:
         - { path: /ws, pathType: Prefix, target: gateway }
         - { path: /api, pathType: Prefix, target: api }
   tls: []
+
+# 灰度发布（可选，默认关闭）：独立 Deployment + 独立 Service（component=gateway-canary），
+# 配合 Nginx Ingress canary 注解按 weight（0–100）分流 /ws 流量到灰度网关，稳定版 Service 不混入灰度 Pod。
+# 放量阶梯建议 1%（>=24h）→ 10%（>=24h）→ 50%（>=24h）→ 全量切主版本后 canary.enabled=false。
+canary:
+  enabled: false
+  weight: 1
+  imageTag: ""        # 灰度镜像 tag；留空沿用主镜像 tag
+  replicaCount: 1
+  terminationGracePeriodSeconds: 180
+  preStopSleepSeconds: 10
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits: { cpu: "4", memory: 2Gi }
+  nodeSelector: {}
+  tolerations: []
+  extraEnv: []

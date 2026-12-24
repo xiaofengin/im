@@ -88,3 +88,50 @@ P14 的四项任务本质上要求**生产环境、真实用户/内部员工以�
 
 日常机制：每日固定时段值班同学检查大盘并导出 24h 报表；员工反馈按 P0（消息丢失/串号/崩溃/数据错误，立即停灰并回滚）/P1（核心功能不可用或大面积推送不到，24h 内修复重发灰度包）/P2（体验问题，下一迭代）分级，工单闭环后才允许进入放量阶段。
 
+---
+
+## 4. P14-3 灰度放量方案与本地 K8s 权重切换实测
+
+### 4.1 分流架构（K8s 形态；单机形态不支持真灰度）
+
+- 单机 `deploy/single` 只有一个进程，**不支持无中断按百分比灰度**，单机升级只能走短暂重启切换（`upgrade.sh`，秒级停机窗口 + 客户端自动重连）。真灰度必须用 `deploy/helm/imserver` 多副本形态。
+- Helm Chart 新增 `templates/canary.yaml`（`values.yaml` `canary:` 配置段，默认 `enabled: false`）：
+  - 独立 Deployment `<fullname>-gateway-canary`（标签 `component: gateway-canary`，与稳定版 `component: gateway` **隔离**），灰度镜像 tag 由 `canary.imageTag` 指定（留空沿用主 `image.tag`），复用同一 ConfigMap 与 JWT Secret（也支持 `canary.extraEnv` 注入灰度实验配置），同样非 root uid 10001、`/healthz` 探针、`preStop` sleep、180s 优雅期与 `maxUnavailable: 0`。
+  - 独立 Service `<fullname>-gateway-canary`（只选中 `gateway-canary` Pod，稳定版 Service 绝不混入灰度 Pod）。
+  - 独立 Ingress `<fullname>-gateway-canary`（路径 `/ws`）：合并 `.Values.ingress.annotations` 并强制写入 `nginx.ingress.kubernetes.io/canary: "true"` 与 `nginx.ingress.kubernetes.io/canary-weight: "<weight>"`。
+  - 客户端连接的是同一套后端 Logic/MySQL/Kafka（网关无状态转发），所以在握手时按 `canary-weight` 分到灰度或稳定网关后**固定整条 WS 长连接**，不会出现同一连接内频繁漂移。Ingress-NGINX 的 `canary-weight` 为 0–100 整数百分比（1%→10%→50% 精确映射 1/10/50；100% 阶段直接晋升主版本并删除 canary，避免 99/1 残留）。若入口不是 Nginx Ingress（如云 ALB/Envoy Gateway），按对应 CRD 的 `canary-weight` 权重注解映射即可。
+
+### 4.2 放量阶梯与门禁（每级 ≥ 24h 硬时间窗）
+
+| 阶段 | Helm 操作（核心 `--set` 参数，其余沿用生产 `-f values-prod.yaml`） | 最短停留 | 晋升门禁（GATE-OUT，全部满足） |
+| --- | --- | --- | --- |
+| 0. 预发 | 预发 namespace 全量部署 `image.tag=X.Y.Z` | 冒烟 + 回归 ≥2h | 全量自动化冒烟/回归通过、迁移 hook 成功、§2 配置清单全过 |
+| 1. 内部员工 | 生产白名单或内部入口指向灰度（可用 canary 小权重或直接白名单 Service） | ≥48h 覆盖至少 2 个工作日高低峰 | §3.2 门禁全绿，P0/P1 工单为 0 且 P2 已排期 |
+| 2. 1% 外部用户 | `--set canary.enabled=true --set canary.imageTag=X.Y.Z --set canary.weight=1` | **≥24h**（必须包含完整晚高峰） | 触发告警数不高于基线对照组；连接成功率、P99 延迟、错误率、推送成功率达标；无新增客户端崩溃；Kafka lag 无持续增长 |
+| 3. 10% 外部用户 | 同上 `--set canary.weight=10`（建议带上完整 values 文件或谨慎使用 `--reuse-values` 防意外覆盖） | **≥24h** | 同上；且灰度组与稳定组对比无显著指标劣化（相对差 <5%） |
+| 4. 50% 外部用户 | `--set canary.weight=50` | **≥24h** | 同上；HPA 扩缩容平稳、MySQL `Threads_running` 与慢查询无异常抬升 |
+| 5. 100% 全量 | 将主镜像正式升级到 `X.Y.Z`：`--set image.tag=X.Y.Z --set canary.enabled=false`（Helm upgrade 自动清理 canary Deployment/Service/Ingress），必要时可再次滚动 | 持续观察 ≥72h 后关闭灰度观察专报 | 全部 SLO 达标，回滚预案窗口保留（旧镜像 tag 与 Chart 历史版本不清理） |
+
+**红线熔断条件（任一级一旦命中立即停止晋升并在 15 分钟内执行回滚）**：
+1. 出现消息丢失、串号（A 收到发给 B 的消息）、`client_msg_id` 重复落库或 `seq` 空洞的确认证据；
+2. `ImServerDown` 告警触发，或灰度网关在线连接数骤降 >10%（`ImConnectionsDrop`）且非主动滚动导致；
+3. 客户端崩溃上报 >0（且确认来自新版本而非测试注入）；
+4. Logic 错误率 >1% 持续 5m、E2E P99 >1s 持续 5m（或 >300ms 持续 30m）、推送成功率 <95% 持续 10m；
+5. Kafka `im-fanout-worker` lag 持续增长 15m（`ImKafkaLagGrowing`）或 Redis/MySQL 接近饱和（`ImDBPoolSaturated` >90% 持续 5m）。
+
+### 4.3 本地真实 K8s 权重切换演练（已执行通过）
+
+环境：启用 OrbStack 本地 Kubernetes（节点 `orbstack`，版本 **`v1.36.5+orb1`**，`kubectl get nodes` `Ready`）。本演练只针对网关角色（关闭其余角色 Deployment 以独立观察网关发布链路），`migration.enabled=false`，真实编译了 Linux arm64 `im/imserver:p14-good` 运行镜像（非空壳假 Pod）。
+
+实测过程（完整原始输出留存在本地演练记录，关键行如下）：
+
+1. `helm install imdeploy`（revision 1，`canary.enabled=false`）：2 个 `p14-good` 网关 Pod 全部 `1/1 Running`。
+2. 依次执行三轮 `helm upgrade ... --set canary.enabled=true --set canary.weight=$W --set canary.imageTag=p14-good --wait --timeout 90s`（`W=1, 10, 50`）：
+   - `W=1`：集群 `Ingress/imdeploy-imserver-gateway-canary` 的 `nginx.ingress.kubernetes.io/canary-weight` 实际读回 **`1`**，灰度 Deployment 下 Ready 灰度 Pod 数 **`1`**；
+   - `W=10`：集群注解实际读回 **`10`**，Ready 灰度 Pod 数 **`1`**；
+   - `W=50`：集群注解实际读回 **`50`**，Ready 灰度 Pod 数 **`1`**；
+   - 对应生成 Helm revision 4、5、6。
+3. `helm upgrade ... --set canary.enabled=false`（revision 7，`deployed`）：查询命名空间内 `deploy,svc,ing`，名称含 `canary` 的资源剩余数 **`0`**（灰度 Deployment、Service、Ingress 被 Helm 全部干净回收），主网关 Pod 保持 Ready。
+
+**如实说明**：本地 OrbStack K8s 未安装 ingress-nginx 控制器，因此本次实测验证了 **K8s 集群中灰度 Deployment/Service/Ingress 对象与权重注解的真实下发、Ready 门禁与 Helm 生命周期回收**，未验证 Nginx 控制器实际按 1/10/50 转发流量的比例；也未做每级 ≥24h 的真实时间停留。
+

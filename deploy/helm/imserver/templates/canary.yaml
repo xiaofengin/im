@@ -1,0 +1,160 @@
+{{- if and .Values.canary.enabled .Values.roles.gateway.enabled }}
+{{- $full := include "imserver.fullname" . -}}
+{{- $g := .Values.roles.gateway -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-gateway-canary
+  labels:
+    {{- include "imserver.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-canary
+spec:
+  replicas: {{ .Values.canary.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "imserver.roleSelectorLabels" (dict "root" . "name" "gateway-canary") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "imserver.labels" . | nindent 8 }}
+        app.kubernetes.io/component: gateway-canary
+      annotations:
+        checksum/config: {{ include "imserver.configContent" . | sha256sum }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      serviceAccountName: {{ include "imserver.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.canary.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: imserver
+          image: {{ printf "%s:%s" .Values.image.repository (.Values.canary.imageTag | default .Values.image.tag | default .Chart.AppVersion) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/imserver"]
+          args:
+            - --config=/etc/im/config/config.json
+            - --roles=gateway
+          ports:
+            - name: metrics
+              containerPort: 9090
+            - name: ws
+              containerPort: 8080
+            - name: grpc
+              containerPort: 9091
+          env:
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.canary.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if gt (int (default 0 .Values.canary.preStopSleepSeconds)) 0 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep {{ .Values.canary.preStopSleepSeconds }}"]
+          {{- end }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: ws, scheme: HTTP }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: ws, scheme: HTTP }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          startupProbe:
+            tcpSocket: { port: metrics }
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            {{- toYaml .Values.canary.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/im/config
+              readOnly: true
+            - name: jwt-keys
+              mountPath: /etc/im/keys
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $full }}-config
+        - name: jwt-keys
+          secret:
+            secretName: {{ include "imserver.jwtSecretName" . }}
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.canary.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.canary.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-gateway-canary
+  labels:
+    {{- include "imserver.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-canary
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "imserver.roleSelectorLabels" (dict "root" . "name" "gateway-canary") | nindent 4 }}
+  ports:
+    - name: ws
+      port: 8080
+      targetPort: ws
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}-gateway-canary
+  labels:
+    {{- include "imserver.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-canary
+  annotations:
+    {{- $ann := dict "nginx.ingress.kubernetes.io/canary" "true" "nginx.ingress.kubernetes.io/canary-weight" (printf "%v" .Values.canary.weight) }}
+    {{- if .Values.ingress.annotations }}
+    {{- $ann = mergeOverwrite (deepCopy .Values.ingress.annotations) $ann }}
+    {{- end }}
+    {{- toYaml $ann | nindent 4 }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          - path: /ws
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-gateway-canary
+                port:
+                  number: 8080
+    {{- end }}
+{{- end }}

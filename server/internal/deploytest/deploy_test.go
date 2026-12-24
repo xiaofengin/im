@@ -3,6 +3,7 @@ package deploytest
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -300,5 +301,69 @@ func TestHelmProdExampleRender(t *testing.T) {
 	defer store.Close()
 	if err := store.Get().Validate(); err != nil {
 		t.Fatalf("prod example config.json failed Validate: %v", err)
+	}
+}
+
+func TestHelmCanaryRender(t *testing.T) {
+	root := repoRoot(t)
+	chartDir := filepath.Join(root, "deploy", "helm", "imserver")
+	helmBin := os.Getenv("HELM_BIN")
+	if helmBin == "" {
+		helmBin, _ = exec.LookPath("helm")
+	}
+	if helmBin == "" {
+		t.Skip("helm binary not in PATH")
+	}
+	priv := filepath.Join(root, "deploy", "dev", "keys", "jwt_private.pem")
+	pub := filepath.Join(root, "deploy", "dev", "keys", "jwt_public.pem")
+
+	rendered := runCmd(t, root, helmBin, "template", "im", chartDir, "--namespace", "im",
+		"--set-file", "jwt.privateKey="+priv, "--set-file", "jwt.publicKey="+pub,
+		"--set", "ingress.enabled=true", "--set", "canary.enabled=true",
+		"--set", "canary.weight=10", "--set", "canary.imageTag=v1.2.3-canary")
+
+	dec := yaml.NewDecoder(bytes.NewReader(rendered))
+	seenDep, seenSvc, seenIng := false, false, false
+	for {
+		var doc map[string]any
+		err := dec.Decode(&doc)
+		if err != nil {
+			break
+		}
+		if doc == nil || doc["kind"] == nil {
+			continue
+		}
+		meta := doc["metadata"].(map[string]any)
+		name := meta["name"].(string)
+		switch doc["kind"].(string) {
+		case "Deployment":
+			if name == "im-imserver-gateway-canary" {
+				seenDep = true
+				spec := doc["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+				cont := spec["containers"].([]any)[0].(map[string]any)
+				if cont["image"].(string) != "im/imserver:v1.2.3-canary" {
+					t.Errorf("canary image tag wrong: %v", cont["image"])
+				}
+			}
+		case "Service":
+			if name == "im-imserver-gateway-canary" {
+				seenSvc = true
+				sel := doc["spec"].(map[string]any)["selector"].(map[string]any)
+				if sel["app.kubernetes.io/component"] != "gateway-canary" {
+					t.Errorf("canary service selector must isolate gateway-canary: %v", sel)
+				}
+			}
+		case "Ingress":
+			if name == "im-imserver-gateway-canary" {
+				seenIng = true
+				ann := meta["annotations"].(map[string]any)
+				if fmt.Sprint(ann["nginx.ingress.kubernetes.io/canary"]) != "true" || fmt.Sprint(ann["nginx.ingress.kubernetes.io/canary-weight"]) != "10" {
+					t.Errorf("canary annotations wrong: %v", ann)
+				}
+			}
+		}
+	}
+	if !seenDep || !seenSvc || !seenIng {
+		t.Fatalf("canary resources incomplete: dep=%v svc=%v ing=%v", seenDep, seenSvc, seenIng)
 	}
 }
