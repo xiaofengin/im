@@ -459,7 +459,11 @@ func TestM1SingleChatReadAndIdempotency(t *testing.T) {
 }
 
 func TestM1OfflineRecovery100(t *testing.T) {
-	env := newM1Env(t)
+	// 本用例验证 100 条离线恢复；发送限流阈值调高，限流本身由 TestM1SendRateLimit 覆盖
+	env := newM1EnvConfig(t, func(c *config.Config) {
+		c.Logic.RateLimit.SendPerSecond = 10000
+		c.Logic.RateLimit.SendBurst = 100
+	})
 	alice, bob := env.uidBase+"a", env.uidBase+"b"
 	cid := env.seedSingle(t, alice, bob)
 	statePath := filepath.Join(t.TempDir(), "alice.json")

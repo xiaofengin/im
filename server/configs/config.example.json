@@ -149,7 +149,11 @@
     "listen": ":9100",
     "advertise": "",
     "request_timeout": "10s",
-    "queue_size": 256
+    "queue_size": 256,
+    "rate_limit": {
+      "send_per_second": 20,
+      "send_burst": 20
+    }
   },
   "api": {
     "listen": ":8081",

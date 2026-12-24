@@ -101,6 +101,7 @@ func (s *Service) buildChecks(extra []Check) []Check {
 		ChannelCheck{svc: s},
 		DisabledCheck{svc: s},
 		MutedCheck{svc: s},
+		NewRateLimitCheck(s),
 	}
 	checks = append(checks, extra...)
 	checks = append(checks, ModerationCheck{})

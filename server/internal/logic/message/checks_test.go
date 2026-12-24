@@ -115,7 +115,7 @@ func TestDisabledAndMutedChecks(t *testing.T) {
 	for _, c := range env.svc.Checks() {
 		names = append(names, c.Name())
 	}
-	wantNames := []string{"ChannelCheck", "DisabledCheck", "MutedCheck", "ModerationCheck"}
+	wantNames := []string{"ChannelCheck", "DisabledCheck", "MutedCheck", "RateLimitCheck", "ModerationCheck"}
 	if len(names) != len(wantNames) {
 		t.Fatalf("默认校验链 = %v", names)
 	}

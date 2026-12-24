@@ -346,6 +346,16 @@ type LogicConfig struct {
 	// QueueSize 是同一 uid 的待处理请求队列长度上限；满时立即返回 10006。
 	// 默认 256。
 	QueueSize int `json:"queue_size"`
+	// RateLimit 是发送消息频率限制配置（P7-6）。
+	RateLimit SendRateLimitConfig `json:"rate_limit"`
+}
+
+// SendRateLimitConfig 是单用户发送消息限流配置（支持热更新）。
+type SendRateLimitConfig struct {
+	// SendPerSecond 是每秒发送消息数上限，默认 20；0 表示关闭限流。
+	SendPerSecond float64 `json:"send_per_second"`
+	// SendBurst 是令牌桶容量（瞬时突发上限），默认 20。
+	SendBurst int `json:"send_burst"`
 }
 
 // ChannelTypesConfig 是内置三种频道类型的配置（P3-2）。
@@ -561,6 +571,7 @@ func Default() *Config {
 			Listen:         ":9100",
 			RequestTimeout: Duration(10 * time.Second),
 			QueueSize:      256,
+			RateLimit:      SendRateLimitConfig{SendPerSecond: 20, SendBurst: 20},
 		},
 		ChannelTypes: ChannelTypesConfig{
 			Messaging: ChannelTypeConfig{
@@ -856,6 +867,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Logic.QueueSize <= 0 {
 		errs = append(errs, "logic.queue_size 必须大于 0")
+	}
+	if c.Logic.RateLimit.SendPerSecond < 0 {
+		errs = append(errs, "logic.rate_limit.send_per_second 不能为负数")
+	}
+	if c.Logic.RateLimit.SendPerSecond > 0 && c.Logic.RateLimit.SendBurst < 1 {
+		errs = append(errs, "logic.rate_limit.send_burst 在启用限流时必须大于等于 1")
 	}
 	if c.API.Listen == "" {
 		errs = append(errs, "api.listen 不能为空")

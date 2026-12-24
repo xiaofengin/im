@@ -53,6 +53,8 @@ func TestStressGroup2000Fanout(t *testing.T) {
 	env := newM1EnvConfig(t, func(c *config.Config) {
 		c.ChannelTypes.Group.MaxMembers = members
 		c.ChannelTypes.Group.FullPushThreshold = 500
+		c.Logic.RateLimit.SendPerSecond = 10000
+		c.Logic.RateLimit.SendBurst = 100
 	})
 	owner := env.uidBase + "owner"
 	cid := fmt.Sprintf("g:%d", time.Now().UnixNano())

@@ -485,7 +485,7 @@ token 由业务服务器通过 REST `POST /users/{uid}/token` 签发，客户端
 | 维度 | 默认值 | 超出时 |
 |---|---|---|
 | 单连接所有帧 | 50 帧/秒 | 10003；持续超出则断开 |
-| 单用户发送消息 | 20 条/秒 | 10003 |
+| 单用户发送消息 | 20 条/秒（`logic.rate_limit.send_per_second`，burst 默认 20，热更新，0 关闭） | 10003（全局 admin 角色豁免） |
 | 单网关新握手 | 按压测结果配置（初定 2000/秒） | 关闭码 4010 |
 | 同步类请求 | 单连接 10 个并发 | 10006 |
 
@@ -496,7 +496,8 @@ token 由业务服务器通过 REST `POST /users/{uid}/token` 签发，客户端
 ## 11. 服务端 REST API（供业务服务器调用）
 
 - 地址前缀：`https://{host}/api/v1`
-- 鉴权：请求头 `X-Api-Key`、`X-Timestamp`、`X-Signature = HMAC-SHA256(secret, method + path + timestamp + body)`；时间戳偏差超过 5 分钟拒绝
+- 鉴权（业务方管理接口）：请求头 `X-API-Key`、`X-Timestamp`（Unix 秒）、`X-Signature`、可选 `X-Nonce`；`X-Signature = hex(HMAC-SHA256(secret, method + "\n" + requestURI(含 query) + "\n" + timestamp + "\n" + nonce + "\n" + hex(SHA256(body))))`；时间戳偏差超过 5 分钟拒绝，nonce 在窗口内防重放；按 API Key 令牌桶限流返回 429/10003。
+- 文件上传/下载接口（`/api/v1/files/*`）额外支持终端用户 `Authorization: Bearer <用户JWT>`，限流按 uid 隔离。
 - 响应：`{"code": 0, "msg": "", "data": {...}}`，错误码与 §7 相同
 
 **HTTP 状态码**：响应体里的 `code` 才是权威错误码；HTTP 状态码只用于网关、监控和通用 HTTP 客户端库的粗分类，**调用方不要按状态码判断具体错误**。
@@ -518,26 +519,30 @@ token 由业务服务器通过 REST `POST /users/{uid}/token` 签发，客户端
 
 ### 11.1 接口清单
 
+以下路径均挂载在 `/api/v1` 前缀下（完整机器可读定义见服务端 `/openapi.json`，P12-1/P12-2/P12-4 已实现）：
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/users/import` | 批量导入或更新用户（单次 ≤ 100） |
-| GET | `/users/{uid}` | 查询用户 |
-| PUT | `/users/{uid}` | 更新资料 |
-| POST | `/users/{uid}/token` | 签发 token（可指定有效期） |
-| POST | `/users/{uid}/disable` / `/enable` | 禁用 / 解除禁用 |
-| POST | `/users/{uid}/kick` | 踢下线 |
+| POST | `/tokens` | 签发用户 token（body: uid, role=user/admin, ttl_sec；用户未建档时自动建档） |
+| POST | `/users` | 批量导入或更新用户（body: users，单次 1–100） |
+| GET | `/users/{uid}` | 查询用户资料、status 与 token_version |
+| PUT | `/users/{uid}` | 更新用户资料（nickname/avatar/extra） |
+| POST | `/users/{uid}/status` | 设置用户状态（status: 1 正常 / 2 禁用） |
 | POST | `/users/{uid}/revoke-tokens` | 使所有旧 token 失效（token_version + 1） |
-| POST | `/messages` | 以任意用户身份发送消息（单聊或群聊） |
-| POST | `/messages/recall` | 撤回 |
-| POST | `/messages/delete` | 对所有人删除 |
+| POST | `/messages` | 代发消息（from_uid + cid 或 to_uid，text 或 content base64，支持 MSG_SYSTEM 系统通知） |
+| GET | `/conversations?uid=` | 增量查询指定用户的会话列表 |
 | GET | `/conversations/{cid}` | 查询单个会话摘要，供业务服务器对账 |
-| GET | `/conversations/{cid}/messages` | 查询会话消息（分页） |
-| POST | `/conversations` | 创建会话（单聊或群聊），幂等。业务侧用于加好友后建会话、批量迁移等，见 [conversation.md](conversation.md) |
-| POST | `/notices` | 发送系统通知 |
-| POST | `/groups` | 建群 |
-| PUT / DELETE | `/groups/{cid}` | 修改 / 解散 |
-| POST / DELETE | `/groups/{cid}/members` | 添加 / 移除成员 |
-| GET | `/groups/{cid}/members` | 成员列表 |
+| GET | `/conversations/{cid}/messages` | 查询会话消息（anchor_seq/direction/limit） |
+| POST | `/conversations` | 创建会话（type=single 或 group），幂等。见 [conversation.md](conversation.md) |
+| POST | `/groups` | 建群（owner_uid、member_uids 等） |
+| GET | `/groups/{cid}` | 查询群详情 |
+| POST | `/groups/{cid}/members` | 管理群成员（action=add/remove） |
+| GET | `/groups/{cid}/members` | 分页查询群成员 |
+| POST | `/files/uploads` | 申请预签名上传（单 PUT 或 S3 分片） |
+| POST | `/files/parts` | 断点续传：返回已上传分片与缺失分片 URL |
+| POST | `/files/complete` | 合并分片并生成图片缩略图，返回下载地址 |
+| POST | `/files/abort` | 中止未完成的分片上传 |
+| GET | `/files/download?key=` | 长期有效下载地址（302 跳转最新预签名 GET） |
 
 ### 11.2 Webhook（IM → 业务服务器）
 
