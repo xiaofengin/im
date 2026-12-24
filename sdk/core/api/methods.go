@@ -9,9 +9,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/xiaofeng/im/sdk/core/client"
+	"github.com/xiaofeng/im/sdk/core/protocol"
 	"github.com/xiaofeng/im/sdk/core/sender"
 	"github.com/xiaofeng/im/sdk/core/store"
 	channelv1 "github.com/xiaofeng/im/server/gen/proto/im/channel/v1"
+	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	framev1 "github.com/xiaofeng/im/server/gen/proto/im/frame/v1"
 	messagev1 "github.com/xiaofeng/im/server/gen/proto/im/message/v1"
 	syncv1 "github.com/xiaofeng/im/server/gen/proto/im/sync/v1"
@@ -51,21 +53,37 @@ func (c *Client) GetConversation(reqPB []byte, cb Callback) {
 	}()
 }
 
-// CreateConversation 创建或恢复单聊会话。
+// CodeConvNotFound 是会话不存在的业务错误码（30001），UI 收到后应引导创建会话。
+const CodeConvNotFound = int(commonv1.Code_CODE_CONV_NOT_FOUND)
+
+// CreateConversation 创建或恢复单聊会话（cmd 501）。
+// 成功后写入本地会话库再回调 Conversation；未登录/断连时回调本地错误码 1001 而不是 panic。
 func (c *Client) CreateConversation(reqPB []byte, cb Callback) {
 	var req channelv1.CreateConversationReq
 	if err := proto.Unmarshal(reqPB, &req); err != nil {
-		fail(cb, 1007, err)
+		fail(cb, sender.CodeInvalidArgument, err)
+		return
+	}
+	c.mu.RLock()
+	pc, syncerSvc := c.conn, c.sync
+	c.mu.RUnlock()
+	if pc == nil || syncerSvc == nil {
+		fail(cb, sender.CodeNetworkUnavailable, errors.New("api: 尚未登录或连接未建立，无法创建会话"))
 		return
 	}
 	go func() {
 		resp := &channelv1.Conversation{}
-		if err := c.conn.Request(context.Background(), framev1.Cmd_CMD_CREATE_CONVERSATION, &req, resp); err != nil {
-			fail(cb, 1001, err)
+		if err := pc.Request(context.Background(), framev1.Cmd_CMD_CREATE_CONVERSATION, &req, resp); err != nil {
+			var rpcErr *protocol.RPCError
+			if errors.As(err, &rpcErr) {
+				fail(cb, int(rpcErr.Code), err)
+			} else {
+				fail(cb, sender.CodeNetworkUnavailable, err)
+			}
 			return
 		}
-		if err := c.sync.SaveConversation(context.Background(), resp); err != nil {
-			fail(cb, 1005, err)
+		if err := syncerSvc.SaveConversation(context.Background(), resp); err != nil {
+			fail(cb, sender.CodeDatabase, err)
 			return
 		}
 		success(cb, resp)

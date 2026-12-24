@@ -13,9 +13,15 @@ import (
 
 	"github.com/xiaofeng/im/sdk/core/protocol"
 	"github.com/xiaofeng/im/sdk/core/store"
+	commonv1 "github.com/xiaofeng/im/server/gen/proto/im/common/v1"
 	framev1 "github.com/xiaofeng/im/server/gen/proto/im/frame/v1"
 	messagev1 "github.com/xiaofeng/im/server/gen/proto/im/message/v1"
 )
+
+// ErrConversationNotFound 表示目标会话尚未创建（服务端 30001）。
+// UI 可捕获该错误或直接判断错误码 30001，引导用户先调用 CreateConversation 创建会话，
+// 随后使用同一 client_msg_id 重发（服务端幂等，不会产生重复消息）。
+var ErrConversationNotFound = errors.New("会话不存在，请先创建会话（调用 CreateConversation）")
 
 const (
 	CodeNetworkUnavailable = 1001
@@ -166,6 +172,9 @@ func (s *Sender) Send(ctx context.Context, req Request) (result Result) {
 
 	var rpcErr *protocol.RPCError
 	if errors.As(err, &rpcErr) {
+		if rpcErr.Code == commonv1.Code_CODE_CONV_NOT_FOUND {
+			return s.finish(local, 2, int(rpcErr.Code), fmt.Errorf("%w（服务端提示：%s）", ErrConversationNotFound, rpcErr.Msg))
+		}
 		return s.finish(local, 2, int(rpcErr.Code), rpcErr)
 	}
 	if errors.Is(err, context.Canceled) {

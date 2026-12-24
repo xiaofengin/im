@@ -430,7 +430,7 @@ final resp = await client.sendMessage(req);
 |---|---|
 | 网络错误（本地码 1001/1002） | 自动重试（连接恢复后）；如果请求已发出但未收到响应，SDK 自动重发（幂等键保证不重复） |
 | 服务端返回 10006（服务繁忙） | 指数退避重试，最多 3 次 |
-| 服务端返回业务错误（如 30001 会话不存在、30002 不是成员） | 不重试，直接回调 OnError，并把消息标记为发送失败；30001 时客户端可引导用户先发起会话 |
+| 服务端返回业务错误（如 30001 会话不存在、30002 不是成员） | 不重试，直接回调 OnError（透传业务错误码），并把本地消息 `send_status` 标记为失败 2；30001 时回调 `code=30001` 且文案明确包含「请先创建会话（调用 CreateConversation）」引导（Go 层可用 `errors.Is(err, sender.ErrConversationNotFound)` 判断，原生层判断 `code == 30001`），不隐式自动建群/建单聊，也不自动重发。调用 `CreateConversation`（cmd 501）创建会话成功并写入本地后，由用户或 UI 用**同一 `client_msg_id`** 重发即可幂等成功（P7-12 已端到端验证首条失败不占 seq） |
 | 发送消息时连接断开（无连接） | 不排队、不落发件箱，立即回调 `OnError(1001, "网络不可用")`，消息标记为发送失败，由 UI 提示用户重试 |
 | 请求已发出但连接中断 | 结果未知：SDK 标为「发送中」，重连后**不自动重发**，由调用方决定是否用同一 `client_msg_id` 重试（服务端幂等，不会重复） |
 | 请求超时（10 秒无响应） | 本地码 1002；可重试的请求自动重试 |
@@ -449,3 +449,8 @@ final resp = await client.sendMessage(req);
   - 完成后返回 `UploadFileResp`：`object_key`、长期有效的 `url`（`/api/v1/files/download?key=...` 302 跳转到最新预签名 GET，不会因预签名 1h 过期导致历史图片失效）、`thumb_url`、原图宽高及按 `message_type` 生成的 `image_content` / `file_content` / `voice_content` protobuf。
 - `SendMessageWithAttachment(reqPB []byte, cb Callback) string`（`im.message.v1.SendWithAttachmentReq`）：先执行上述上传，再用上传结果构造 `ImageContent`/`FileContent`/`VoiceContent`/`VideoContent` 并走同一 `sender.Sender` 串行发送链路（上传阶段也可通过返回的 `client_msg_id` 调 `CancelUpload` 取消；一旦开始发送不再接受取消）。重试同一消息应传相同 `client_msg_id`，服务端幂等不会重复入库。
 - 原生层下载带 `url` 的附件时：请求 `/files/download` 携带 `Authorization: Bearer` 跟随 302 跳转，但跳转到 S3/MinIO 预签名 URL 后必须移除 `Authorization` 头（S3 预签名禁止同时存在 query 签名与 Authorization header）。
+
+补充（P7-12）：
+
+- `Client.CreateConversation`：调用前先检查已登录连接，未登录时异步回调本地错误码 `1001`（不 panic）；请求非法 protobuf 回调 `1007`；服务端业务错误（如自聊 `30010`）透传原业务错误码，网络/断连回调 `1001`，数据库落本地失败回调 `1005`。成功返回服务端 `Conversation` 并先 `SaveConversation` 写入本地 SQLite 再回调。
+- `api.CodeConvNotFound = 30001` 常量可直接用于原生/导出层错误码比较。
