@@ -56,12 +56,50 @@ func (q *Queries) ClearPushToken(ctx context.Context, arg ClearPushTokenParams) 
 	return err
 }
 
+const clearPushTokenByProviderToken = `-- name: ClearPushTokenByProviderToken :execrows
+UPDATE devices SET push_token = '', push_provider = '' WHERE push_provider = ? AND push_token = ?
+`
+
+type ClearPushTokenByProviderTokenParams struct {
+	PushProvider string
+	PushToken    string
+}
+
+// 推送通道返回 token 失效（APNs 410 / FCM UNREGISTERED 等）时按 provider+token 精确清理。
+func (q *Queries) ClearPushTokenByProviderToken(ctx context.Context, arg ClearPushTokenByProviderTokenParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearPushTokenByProviderToken, arg.PushProvider, arg.PushToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const clearStalePushTokens = `-- name: ClearStalePushTokens :execrows
+UPDATE devices SET push_token = '', push_provider = ''
+WHERE push_token <> '' AND (logged_out = 1 OR last_active_at < ?)
+LIMIT ?
+`
+
+type ClearStalePushTokensParams struct {
+	LastActiveAt int64
+	Limit        int32
+}
+
+// 定时清理已登出或长期未活跃设备残留的推送 token（小批量限速）。
+func (q *Queries) ClearStalePushTokens(ctx context.Context, arg ClearStalePushTokensParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearStalePushTokens, arg.LastActiveAt, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const ensureDevicePush = `-- name: EnsureDevicePush :exec
 INSERT INTO devices (
   uid, device_id, platform, device_class, device_name, app_version, sdk_version,
   push_provider, push_token, logged_out, last_login_at, last_active_at
 ) VALUES (?, ?, ?, ?, '', '', '', '', '', 0, ?, ?)
-ON DUPLICATE KEY UPDATE uid = uid
+ON DUPLICATE KEY UPDATE logged_out = 0, platform = VALUES(platform), last_active_at = VALUES(last_active_at)
 `
 
 type EnsureDevicePushParams struct {
@@ -202,6 +240,108 @@ func (q *Queries) ListDevices(ctx context.Context, uid string) ([]Device, error)
 	return items, nil
 }
 
+const listDevicesWithPushToken = `-- name: ListDevicesWithPushToken :many
+SELECT uid, device_id, platform, device_class, push_provider, push_token
+FROM devices
+WHERE uid = ? AND push_token <> '' AND push_provider <> '' AND logged_out = 0
+`
+
+type ListDevicesWithPushTokenRow struct {
+	Uid          string
+	DeviceID     string
+	Platform     int8
+	DeviceClass  string
+	PushProvider string
+	PushToken    string
+}
+
+// 查询某用户当前可推送且未登出的设备推送记录。
+func (q *Queries) ListDevicesWithPushToken(ctx context.Context, uid string) ([]ListDevicesWithPushTokenRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDevicesWithPushToken, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDevicesWithPushTokenRow{}
+	for rows.Next() {
+		var i ListDevicesWithPushTokenRow
+		if err := rows.Scan(
+			&i.Uid,
+			&i.DeviceID,
+			&i.Platform,
+			&i.DeviceClass,
+			&i.PushProvider,
+			&i.PushToken,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPushTokensByUIDs = `-- name: ListPushTokensByUIDs :many
+SELECT uid, device_id, platform, device_class, push_provider, push_token
+FROM devices
+WHERE uid IN (/*SLICE:uids*/?) AND push_token <> '' AND push_provider <> '' AND logged_out = 0
+`
+
+type ListPushTokensByUIDsRow struct {
+	Uid          string
+	DeviceID     string
+	Platform     int8
+	DeviceClass  string
+	PushProvider string
+	PushToken    string
+}
+
+// 推送角色按收件人批量拉取有效推送 token。
+func (q *Queries) ListPushTokensByUIDs(ctx context.Context, uids []string) ([]ListPushTokensByUIDsRow, error) {
+	query := listPushTokensByUIDs
+	var queryParams []interface{}
+	if len(uids) > 0 {
+		for _, v := range uids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:uids*/?", strings.Repeat(",?", len(uids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:uids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPushTokensByUIDsRow{}
+	for rows.Next() {
+		var i ListPushTokensByUIDsRow
+		if err := rows.Scan(
+			&i.Uid,
+			&i.DeviceID,
+			&i.Platform,
+			&i.DeviceClass,
+			&i.PushProvider,
+			&i.PushToken,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const logoutDevice = `-- name: LogoutDevice :exec
 UPDATE devices SET logged_out = 1 WHERE uid = ? AND device_id = ?
 `
@@ -214,6 +354,24 @@ type LogoutDeviceParams struct {
 func (q *Queries) LogoutDevice(ctx context.Context, arg LogoutDeviceParams) error {
 	_, err := q.db.ExecContext(ctx, logoutDevice, arg.Uid, arg.DeviceID)
 	return err
+}
+
+const logoutDevicePush = `-- name: LogoutDevicePush :execrows
+UPDATE devices SET logged_out = 1, push_token = '', push_provider = '' WHERE uid = ? AND device_id = ?
+`
+
+type LogoutDevicePushParams struct {
+	Uid      string
+	DeviceID string
+}
+
+// 登出：标记设备已登出并立即清除推送绑定，避免登出后仍收到推送。
+func (q *Queries) LogoutDevicePush(ctx context.Context, arg LogoutDevicePushParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, logoutDevicePush, arg.Uid, arg.DeviceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setPushToken = `-- name: SetPushToken :exec

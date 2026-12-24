@@ -75,4 +75,30 @@ INSERT INTO devices (
   uid, device_id, platform, device_class, device_name, app_version, sdk_version,
   push_provider, push_token, logged_out, last_login_at, last_active_at
 ) VALUES (?, ?, ?, ?, '', '', '', '', '', 0, ?, ?)
-ON DUPLICATE KEY UPDATE uid = uid;
+ON DUPLICATE KEY UPDATE logged_out = 0, platform = VALUES(platform), last_active_at = VALUES(last_active_at);
+
+-- name: LogoutDevicePush :execrows
+-- 登出：标记设备已登出并立即清除推送绑定，避免登出后仍收到推送。
+UPDATE devices SET logged_out = 1, push_token = '', push_provider = '' WHERE uid = ? AND device_id = ?;
+
+-- name: ClearPushTokenByProviderToken :execrows
+-- 推送通道返回 token 失效（APNs 410 / FCM UNREGISTERED 等）时按 provider+token 精确清理。
+UPDATE devices SET push_token = '', push_provider = '' WHERE push_provider = ? AND push_token = ?;
+
+-- name: ListDevicesWithPushToken :many
+-- 查询某用户当前可推送且未登出的设备推送记录。
+SELECT uid, device_id, platform, device_class, push_provider, push_token
+FROM devices
+WHERE uid = ? AND push_token <> '' AND push_provider <> '' AND logged_out = 0;
+
+-- name: ListPushTokensByUIDs :many
+-- 推送角色按收件人批量拉取有效推送 token。
+SELECT uid, device_id, platform, device_class, push_provider, push_token
+FROM devices
+WHERE uid IN (sqlc.slice('uids')) AND push_token <> '' AND push_provider <> '' AND logged_out = 0;
+
+-- name: ClearStalePushTokens :execrows
+-- 定时清理已登出或长期未活跃设备残留的推送 token（小批量限速）。
+UPDATE devices SET push_token = '', push_provider = ''
+WHERE push_token <> '' AND (logged_out = 1 OR last_active_at < ?)
+LIMIT ?;

@@ -102,6 +102,75 @@ func (s *TokenService) HandleSetPushToken(ctx context.Context, req *logic.Reques
 	return nil, nil
 }
 
+// HandleLogout 处理 CMD_LOGOUT (104)：标记设备已登出并清除推送 token 与 provider。
+// 登出后的设备不再参与离线推送，重新登录或重新上报 token 时 EnsureDevicePush 会恢复 logged_out=0。
+func (s *TokenService) HandleLogout(ctx context.Context, req *logic.Request) (proto.Message, error) {
+	if req == nil || req.UID == "" {
+		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "uid 不能为空")
+	}
+	if err := channel.ValidateUID(req.UID); err != nil {
+		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "uid 非法")
+	}
+	deviceID := strings.TrimSpace(req.DeviceID)
+	if deviceID == "" || len(deviceID) > 64 {
+		return nil, errs.New(commonv1.Code_CODE_INVALID_PARAM, "device_id 缺失或超长")
+	}
+	q := sqlcgen.New(s.db)
+	if _, err := q.LogoutDevicePush(ctx, sqlcgen.LogoutDevicePushParams{
+		Uid: req.UID, DeviceID: deviceID,
+	}); err != nil {
+		return nil, wrapTokenInternal(err)
+	}
+	return nil, nil
+}
+
+// InvalidateToken 在推送通道判定 token 已失效时清理对应绑定（APNs 410 / FCM UNREGISTERED 等），返回清理行数。
+func (s *TokenService) InvalidateToken(ctx context.Context, provider, token string) (int64, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	token = strings.TrimSpace(token)
+	if provider == "" || token == "" {
+		return 0, nil
+	}
+	q := sqlcgen.New(s.db)
+	n, err := q.ClearPushTokenByProviderToken(ctx, sqlcgen.ClearPushTokenByProviderTokenParams{
+		PushProvider: provider, PushToken: token,
+	})
+	if err != nil {
+		return 0, wrapTokenInternal(err)
+	}
+	return n, nil
+}
+
+// CleanupStaleTokens 清理已登出或超过 maxIdle 未活跃设备残留的推送 token。
+// 分批执行并限制单轮最大批次数，避免长时间占锁；maxIdle<=0 默认 30 天，batchSize<=0 默认 500。
+func (s *TokenService) CleanupStaleTokens(ctx context.Context, maxIdle time.Duration, batchSize int) (int64, error) {
+	if maxIdle <= 0 {
+		maxIdle = 30 * 24 * time.Hour
+	}
+	if batchSize <= 0 {
+		batchSize = 500
+	}
+	q := sqlcgen.New(s.db)
+	cutoffMs := s.now().Add(-maxIdle).UnixMilli()
+	var total int64
+	for i := 0; i < 100; i++ {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		n, err := q.ClearStalePushTokens(ctx, sqlcgen.ClearStalePushTokensParams{
+			LastActiveAt: cutoffMs, Limit: int32(batchSize),
+		})
+		if err != nil {
+			return total, wrapTokenInternal(err)
+		}
+		total += n
+		if n < int64(batchSize) {
+			break
+		}
+	}
+	return total, nil
+}
+
 func wrapTokenInternal(err error) error {
 	return errs.Wrap(err, commonv1.Code_CODE_INTERNAL_ERROR, "")
 }

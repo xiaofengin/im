@@ -381,6 +381,9 @@ func (r *logicRole) Start(ctx context.Context) error {
 	if err := srv.Register(framev1.Cmd_CMD_SET_PUSH_TOKEN, pushTokenSvc.HandleSetPushToken); err != nil {
 		return fail(fmt.Errorf("logic: 注册 SET_PUSH_TOKEN 处理器: %w", err))
 	}
+	if err := srv.Register(framev1.Cmd_CMD_LOGOUT, pushTokenSvc.HandleLogout); err != nil {
+		return fail(fmt.Errorf("logic: 注册 LOGOUT 处理器: %w", err))
+	}
 	if err := srv.Register(framev1.Cmd_CMD_MARK_READ, readSvc.Handle); err != nil {
 		return fail(fmt.Errorf("logic: 注册 MARK_READ 处理器: %w", err))
 	}

@@ -251,8 +251,16 @@ func (c *Client) startEventLoop(pc *protocol.Conn, applier *event.StoreApplier) 
 	}()
 }
 
-// Logout 停止连接并删除当前用户本地数据。
+// Logout 通知服务端登出（清理推送绑定）后停止连接并删除当前用户本地数据。
 func (c *Client) Logout(cb Callback) {
+	c.mu.RLock()
+	pc := c.conn
+	c.mu.RUnlock()
+	if pc != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = pc.Request(ctx, framev1.Cmd_CMD_LOGOUT, nil, nil)
+		cancel()
+	}
 	c.cleanup(true)
 	success(cb, nil)
 }
