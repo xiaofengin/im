@@ -77,7 +77,7 @@ func TestStressClientAuthSendAndPushLatency(t *testing.T) {
 	const n = 30
 	clients := make([]*StressConn, n)
 	for i := 0; i < n; i++ {
-		c, err := dialAuth(ctx, wsURL, "tok", "u1", "dev", hc, m)
+		c, err := dialAuth(ctx, wsURL, "tok", "u1", "dev", hc, m, "", 0)
 		if err != nil {
 			t.Fatalf("dialAuth: %v", err)
 		}

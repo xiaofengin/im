@@ -65,6 +65,7 @@ func main() {
 		groupSize     = flag.Int("group-size", 50, "每群成员数")
 		payloadSize   = flag.Int("payload", 32, "文本附加填充字节数")
 		srcIPsFlag    = flag.String("src-ips", "", "可选逗号分隔的本地源 IP 列表（用于多 IP 交叉突破单 IP 临时端口数上限）")
+		srcPortBase   = flag.Int("src-port-base", 10240, "显式源端口起始值（<0 表示用 OS 自动端口）")
 		uidPrefix     = flag.String("uid-prefix", "stress", "压测用户 UID 前缀")
 		groupPrefix   = flag.String("group-prefix", "sg", "压测群 cid 中段前缀（cid 为 g:<group-prefix><序号>）")
 		jwtKey        = flag.String("jwt-key", "deploy/dev/keys/jwt_private.pem", "JWT ES256 私钥 PEM 路径")
@@ -198,10 +199,20 @@ func main() {
 	slots := make([]atomic.Pointer[StressConn], poolSize)
 	slotURLs := make([]string, poolSize)
 	slotClients := make([]*http.Client, poolSize)
+	slotLocalIP := make([]string, poolSize)
+	slotLocalPort := make([]int, poolSize)
+	// 每个槽位分配唯一 (srcIP, srcPort)：srcIP = srcIPs[i % n]，srcPort = base + i/n
 	for i := 0; i < poolSize; i++ {
 		p := pairs[i%len(pairs)]
 		slotURLs[i] = p.url
 		slotClients[i] = clientsByIP[p.src]
+		slotLocalIP[i] = p.src
+		if *srcPortBase >= 0 && p.src != "" {
+			port := *srcPortBase + i/len(srcIPs)
+			if port < 49000 {
+				slotLocalPort[i] = port
+			}
+		}
 	}
 	hc := clientsByIP[""]
 	_ = hc
@@ -221,7 +232,7 @@ func main() {
 		go func() {
 			defer dialWg.Done()
 			for idx := range dialJobs {
-				c, err := dialAuth(ctx, slotURLs[idx], tokens[idx], userID(*uidPrefix, idx), fmt.Sprintf("sdev-%s-%06d", *uidPrefix, idx), slotClients[idx], m)
+				c, err := dialAuth(ctx, slotURLs[idx], tokens[idx], userID(*uidPrefix, idx), fmt.Sprintf("sdev-%s-%06d", *uidPrefix, idx), slotClients[idx], m, slotLocalIP[idx], slotLocalPort[idx])
 				if err != nil {
 					m.ConnectFails.Add(1)
 					continue
@@ -243,7 +254,7 @@ func main() {
 
 	// 重连监督循环（贯穿全程，直至 ctx 取消）
 	if *autoReconnect {
-		go reconnectLoop(ctx, slots, slotURLs, slotClients, tokens, *uidPrefix, *groupPrefix, *conns, m, maxInt(*reconnectRate, 16))
+		go reconnectLoop(ctx, slots, slotURLs, slotClients, slotLocalIP, slotLocalPort, tokens, *uidPrefix, *groupPrefix, *conns, m, maxInt(*reconnectRate, 16))
 	}
 
 	// 预热期：维持连接，不开发送 worker
@@ -412,11 +423,20 @@ func main() {
 	}
 
 	// 收尾关闭所有连接
+	var closeWg sync.WaitGroup
+	sem := make(chan struct{}, 512)
 	for i := range slots {
 		if c := slots[i].Load(); c != nil {
-			c.Close()
+			closeWg.Add(1)
+			sem <- struct{}{}
+			go func(conn *StressConn) {
+				defer closeWg.Done()
+				conn.Drop()
+				<-sem
+			}(c)
 		}
 	}
+	closeWg.Wait()
 }
 
 func buildSingleCIDs(prefix string, poolSize int) []string {
@@ -442,7 +462,7 @@ func isConnClosed(c *StressConn) bool {
 	}
 }
 
-func reconnectLoop(ctx context.Context, slots []atomic.Pointer[StressConn], slotURLs []string, slotClients []*http.Client, tokens []string, uidPrefix, groupPrefix string, targetConns int, m *connMetrics, maxConcurrent int) {
+func reconnectLoop(ctx context.Context, slots []atomic.Pointer[StressConn], slotURLs []string, slotClients []*http.Client, slotLocalIP []string, slotLocalPort []int, tokens []string, uidPrefix, groupPrefix string, targetConns int, m *connMetrics, maxConcurrent int) {
 	if maxConcurrent < 1 {
 		maxConcurrent = 1
 	}
@@ -488,7 +508,7 @@ func reconnectLoop(ctx context.Context, slots []atomic.Pointer[StressConn], slot
 						}
 					}
 					for ctx.Err() == nil {
-						nc, err := dialAuth(ctx, slotURLs[idx], tokens[idx], userID(uidPrefix, idx), fmt.Sprintf("sdev-%s-%06d", uidPrefix, idx), slotClients[idx], m)
+						nc, err := dialAuth(ctx, slotURLs[idx], tokens[idx], userID(uidPrefix, idx), fmt.Sprintf("sdev-%s-%06d", uidPrefix, idx), slotClients[idx], m, slotLocalIP[idx], slotLocalPort[idx])
 						if err == nil {
 							m.Reconnects.Add(1)
 							slots[idx].Store(nc)

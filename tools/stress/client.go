@@ -92,11 +92,28 @@ func sharedHTTPClientForIP(maxConns int, localIP string) *http.Client {
 	}}
 }
 
-func dialAuth(ctx context.Context, wsURL, token, uid, devID string, hc *http.Client, m *connMetrics) (*StressConn, error) {
+func dialAuth(ctx context.Context, wsURL, token, uid, devID string, hc *http.Client, m *connMetrics, localIP string, localPort int) (*StressConn, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	client := hc
+	var tr *http.Transport
+	if localIP != "" {
+		// 每连接指定源 IP（及可选固定源端口），显式源端口落在外部临时段之外，不与内部服务出向抢临时端口
+		tr = &http.Transport{DisableCompression: true, MaxIdleConns: 2, MaxIdleConnsPerHost: 2}
+		tr.DialContext = func(dctx context.Context, network, addr string) (net.Conn, error) {
+			d := net.Dialer{Timeout: 12 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(localIP), Port: localPort}}
+			c, err := d.DialContext(dctx, network, addr)
+			if err != nil && localPort != 0 {
+				d2 := net.Dialer{Timeout: 12 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(localIP), Port: 0}}
+				return d2.DialContext(dctx, network, addr)
+			}
+			return c, err
+		}
+		client = &http.Client{Transport: tr}
+		defer tr.CloseIdleConnections()
+	}
 	ws, _, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
-		HTTPClient: hc, Subprotocols: []string{"im.v1"},
+		HTTPClient: client, Subprotocols: []string{"im.v1"},
 		CompressionMode: websocket.CompressionDisabled,
 	})
 	if err != nil {
