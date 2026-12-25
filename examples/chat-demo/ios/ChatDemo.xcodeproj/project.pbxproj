@@ -7,99 +7,105 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		1036EC35FE1C00909E00EF86 /* ProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AB7EC59BA0566276E9EA3B4 /* ProfileViewController.swift */; };
-		1368DC2F4D2D9B269F5F36BD /* UIHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAC0E09BD840CBDA644F1F9D /* UIHelpers.swift */; };
-		1C168D177B3D3E8FA8336FDF /* ConversationsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 477F4C7922DC982025B83EB3 /* ConversationsViewController.swift */; };
-		4633B874D2999B4969101A43 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9033A6DB389A25814279906 /* AppDelegate.swift */; };
-		4CC995364E661F8B2F259595 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9EE5924D0E365D4856698E93 /* Foundation.framework */; };
-		8B77CF8A62ACFB4F7C007B0B /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8C2AE2BCBD98EFD7472BB62 /* SceneDelegate.swift */; };
-		8EE8F1F505C34933B75B83DB /* MainTabBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAB5D877FC3666BDD146C01D /* MainTabBarController.swift */; };
-		9FB336617668812FD7F6B9FD /* ChatViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BD96789D949981AE5B70B88 /* ChatViewController.swift */; };
-		BB8BFF05857AD1FC90B65A60 /* LoginViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A6BDA4AC4A3A2CAFA1B465 /* LoginViewController.swift */; };
-		BD11A9903DFF298AD52E5FFB /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FDB9222037407C37F4A55F6 /* AppModel.swift */; };
-		C4C771672F64C56635302D93 /* PlaygroundViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79AD610922D0E38C12FBBE96 /* PlaygroundViewController.swift */; };
-		DAE852BEE2065F30C2EC197B /* IMKit in Frameworks */ = {isa = PBXBuildFile; productRef = 464F3FF2FADD6852ADA1FA25 /* IMKit */; };
-		F7B68E2C72388B5C5B564D76 /* GroupManageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F5B3321E589E7CE60FE434C /* GroupManageViewController.swift */; };
+		149B99AFD4168EE4F61946D2 /* NewChatViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FA6C10805C1D4FA1BBA2622 /* NewChatViewController.swift */; };
+		4E6ACE3B224869B729681E63 /* ProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82B0CD67E29EBE84E4D274E3 /* ProfileViewController.swift */; };
+		5BE7B69B9B8B0CD8F4ECD249 /* IMKit in Frameworks */ = {isa = PBXBuildFile; productRef = A979E773CB1085449D960272 /* IMKit */; };
+		5F491F77A054A6C61CA8F3F9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F03123CB2A8BB9ACDE1C3123 /* AppDelegate.swift */; };
+		6E5F0D74F0D5811B6E671198 /* StreamStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16B2020511320FFA8FD84A32 /* StreamStyle.swift */; };
+		75423DDFD589A7852178BC4C /* PlaygroundViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F8283FAB939EF62744491B9 /* PlaygroundViewController.swift */; };
+		7AB143D73262962AA258A1C2 /* ChatViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3911F2EB4AF307E5D3921658 /* ChatViewController.swift */; };
+		7F6E6C3C43D38A432DA48726 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D9C26EDFEC38B55F49C3722F /* Foundation.framework */; };
+		843564D6DE0020D421791CBD /* GroupManageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EC08AA428E52469F8B8B47D /* GroupManageViewController.swift */; };
+		91E7C2B4B7AB7AC5CFDEA5CE /* ConversationsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCB410B8F1560309393F9F95 /* ConversationsViewController.swift */; };
+		97CC1952D563DAFD438C0101 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DF294A6228B5D013308D4E3 /* SceneDelegate.swift */; };
+		B6AB8582E216850F592480CF /* MainTabBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17EEC59488825922250F3D36 /* MainTabBarController.swift */; };
+		C4CF0D0F009B259518AC18F5 /* UIHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 703AFAE04AA4E97F5D98891E /* UIHelpers.swift */; };
+		E9478F3F1C439A84DD6D1C6C /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC9E1241B1E6727616A2E007 /* AppModel.swift */; };
+		F5DBB558E221B29089FAD35A /* LoginViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CCC6F9652CAE13F85493B87 /* LoginViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		3FDB9222037407C37F4A55F6 /* AppModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppModel.swift; path = ChatDemo/AppModel.swift; sourceTree = "<group>"; };
-		477F4C7922DC982025B83EB3 /* ConversationsViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ConversationsViewController.swift; path = ChatDemo/ConversationsViewController.swift; sourceTree = "<group>"; };
-		61A6BDA4AC4A3A2CAFA1B465 /* LoginViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LoginViewController.swift; path = ChatDemo/LoginViewController.swift; sourceTree = "<group>"; };
-		6BD96789D949981AE5B70B88 /* ChatViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChatViewController.swift; path = ChatDemo/ChatViewController.swift; sourceTree = "<group>"; };
-		79AD610922D0E38C12FBBE96 /* PlaygroundViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PlaygroundViewController.swift; path = ChatDemo/PlaygroundViewController.swift; sourceTree = "<group>"; };
-		7AB7EC59BA0566276E9EA3B4 /* ProfileViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileViewController.swift; path = ChatDemo/ProfileViewController.swift; sourceTree = "<group>"; };
-		7F5B3321E589E7CE60FE434C /* GroupManageViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GroupManageViewController.swift; path = ChatDemo/GroupManageViewController.swift; sourceTree = "<group>"; };
-		82DB2A7AC3D07B39233735B4 /* ChatDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ChatDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		87847AC59FC1DDC43BA7612E /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; name = Info.plist; path = ChatDemo/Info.plist; sourceTree = "<group>"; };
-		9EE5924D0E365D4856698E93 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
-		CAB5D877FC3666BDD146C01D /* MainTabBarController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MainTabBarController.swift; path = ChatDemo/MainTabBarController.swift; sourceTree = "<group>"; };
-		E9033A6DB389A25814279906 /* AppDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = ChatDemo/AppDelegate.swift; sourceTree = "<group>"; };
-		F8C2AE2BCBD98EFD7472BB62 /* SceneDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = ChatDemo/SceneDelegate.swift; sourceTree = "<group>"; };
-		FAC0E09BD840CBDA644F1F9D /* UIHelpers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = UIHelpers.swift; path = ChatDemo/UIHelpers.swift; sourceTree = "<group>"; };
+		16B2020511320FFA8FD84A32 /* StreamStyle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StreamStyle.swift; path = ChatDemo/StreamStyle.swift; sourceTree = "<group>"; };
+		17EEC59488825922250F3D36 /* MainTabBarController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MainTabBarController.swift; path = ChatDemo/MainTabBarController.swift; sourceTree = "<group>"; };
+		1F8283FAB939EF62744491B9 /* PlaygroundViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PlaygroundViewController.swift; path = ChatDemo/PlaygroundViewController.swift; sourceTree = "<group>"; };
+		2DF294A6228B5D013308D4E3 /* SceneDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = ChatDemo/SceneDelegate.swift; sourceTree = "<group>"; };
+		2FA6C10805C1D4FA1BBA2622 /* NewChatViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NewChatViewController.swift; path = ChatDemo/NewChatViewController.swift; sourceTree = "<group>"; };
+		3911F2EB4AF307E5D3921658 /* ChatViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChatViewController.swift; path = ChatDemo/ChatViewController.swift; sourceTree = "<group>"; };
+		4CCC6F9652CAE13F85493B87 /* LoginViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LoginViewController.swift; path = ChatDemo/LoginViewController.swift; sourceTree = "<group>"; };
+		52D9918F6CC72EFBFDE1B6BE /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; name = Info.plist; path = ChatDemo/Info.plist; sourceTree = "<group>"; };
+		703AFAE04AA4E97F5D98891E /* UIHelpers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = UIHelpers.swift; path = ChatDemo/UIHelpers.swift; sourceTree = "<group>"; };
+		82B0CD67E29EBE84E4D274E3 /* ProfileViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileViewController.swift; path = ChatDemo/ProfileViewController.swift; sourceTree = "<group>"; };
+		887D84C55642EDFA104AE640 /* ChatDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ChatDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9EC08AA428E52469F8B8B47D /* GroupManageViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GroupManageViewController.swift; path = ChatDemo/GroupManageViewController.swift; sourceTree = "<group>"; };
+		BC9E1241B1E6727616A2E007 /* AppModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppModel.swift; path = ChatDemo/AppModel.swift; sourceTree = "<group>"; };
+		D9C26EDFEC38B55F49C3722F /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		DCB410B8F1560309393F9F95 /* ConversationsViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ConversationsViewController.swift; path = ChatDemo/ConversationsViewController.swift; sourceTree = "<group>"; };
+		F03123CB2A8BB9ACDE1C3123 /* AppDelegate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = ChatDemo/AppDelegate.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		54C06A14F7C0083C6A976D33 /* Frameworks */ = {
+		BB0A9358ABBD57D49550819F /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				4CC995364E661F8B2F259595 /* Foundation.framework in Frameworks */,
-				DAE852BEE2065F30C2EC197B /* IMKit in Frameworks */,
+				7F6E6C3C43D38A432DA48726 /* Foundation.framework in Frameworks */,
+				5BE7B69B9B8B0CD8F4ECD249 /* IMKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		432BE2A63625D9EF3111E754 /* Frameworks */ = {
+		2140B42009384FB11F76C54E /* ChatDemo */ = {
 			isa = PBXGroup;
 			children = (
-				62547B2828C15E709CFBCE34 /* iOS */,
-			);
-			name = Frameworks;
-			sourceTree = "<group>";
-		};
-		62547B2828C15E709CFBCE34 /* iOS */ = {
-			isa = PBXGroup;
-			children = (
-				9EE5924D0E365D4856698E93 /* Foundation.framework */,
-			);
-			name = iOS;
-			sourceTree = "<group>";
-		};
-		A3E8D24460B7E3EEEABD53FD = {
-			isa = PBXGroup;
-			children = (
-				EB0828F2F1F08284CF128E69 /* Products */,
-				432BE2A63625D9EF3111E754 /* Frameworks */,
-				C841087A07E9107BC78BEB9A /* ChatDemo */,
-			);
-			sourceTree = "<group>";
-		};
-		C841087A07E9107BC78BEB9A /* ChatDemo */ = {
-			isa = PBXGroup;
-			children = (
-				E9033A6DB389A25814279906 /* AppDelegate.swift */,
-				3FDB9222037407C37F4A55F6 /* AppModel.swift */,
-				6BD96789D949981AE5B70B88 /* ChatViewController.swift */,
-				477F4C7922DC982025B83EB3 /* ConversationsViewController.swift */,
-				7F5B3321E589E7CE60FE434C /* GroupManageViewController.swift */,
-				61A6BDA4AC4A3A2CAFA1B465 /* LoginViewController.swift */,
-				CAB5D877FC3666BDD146C01D /* MainTabBarController.swift */,
-				79AD610922D0E38C12FBBE96 /* PlaygroundViewController.swift */,
-				7AB7EC59BA0566276E9EA3B4 /* ProfileViewController.swift */,
-				F8C2AE2BCBD98EFD7472BB62 /* SceneDelegate.swift */,
-				FAC0E09BD840CBDA644F1F9D /* UIHelpers.swift */,
-				87847AC59FC1DDC43BA7612E /* Info.plist */,
+				F03123CB2A8BB9ACDE1C3123 /* AppDelegate.swift */,
+				BC9E1241B1E6727616A2E007 /* AppModel.swift */,
+				3911F2EB4AF307E5D3921658 /* ChatViewController.swift */,
+				DCB410B8F1560309393F9F95 /* ConversationsViewController.swift */,
+				9EC08AA428E52469F8B8B47D /* GroupManageViewController.swift */,
+				4CCC6F9652CAE13F85493B87 /* LoginViewController.swift */,
+				17EEC59488825922250F3D36 /* MainTabBarController.swift */,
+				2FA6C10805C1D4FA1BBA2622 /* NewChatViewController.swift */,
+				1F8283FAB939EF62744491B9 /* PlaygroundViewController.swift */,
+				82B0CD67E29EBE84E4D274E3 /* ProfileViewController.swift */,
+				2DF294A6228B5D013308D4E3 /* SceneDelegate.swift */,
+				16B2020511320FFA8FD84A32 /* StreamStyle.swift */,
+				703AFAE04AA4E97F5D98891E /* UIHelpers.swift */,
+				52D9918F6CC72EFBFDE1B6BE /* Info.plist */,
 			);
 			name = ChatDemo;
 			sourceTree = "<group>";
 		};
-		EB0828F2F1F08284CF128E69 /* Products */ = {
+		75A6EBAB1E1C7B9C46801855 /* iOS */ = {
 			isa = PBXGroup;
 			children = (
-				82DB2A7AC3D07B39233735B4 /* ChatDemo.app */,
+				D9C26EDFEC38B55F49C3722F /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		D2C0D1F9DF2364C0C846B8B5 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				75A6EBAB1E1C7B9C46801855 /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		DAB05D4A6F75DCACA556DF06 = {
+			isa = PBXGroup;
+			children = (
+				E6AE2BD87283D04D6A0B1532 /* Products */,
+				D2C0D1F9DF2364C0C846B8B5 /* Frameworks */,
+				2140B42009384FB11F76C54E /* ChatDemo */,
+			);
+			sourceTree = "<group>";
+		};
+		E6AE2BD87283D04D6A0B1532 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				887D84C55642EDFA104AE640 /* ChatDemo.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -107,13 +113,13 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		26A84708BC45151C83F0915C /* ChatDemo */ = {
+		A6E73E4083ECE94362A7EB58 /* ChatDemo */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 0D45D360027782C5EB3B55A5 /* Build configuration list for PBXNativeTarget "ChatDemo" */;
+			buildConfigurationList = 918CF25422B5CB10F09D72C6 /* Build configuration list for PBXNativeTarget "ChatDemo" */;
 			buildPhases = (
-				F90E91D6D10B4F871509F540 /* Sources */,
-				54C06A14F7C0083C6A976D33 /* Frameworks */,
-				7E52BC7B18979184F6C1A3D9 /* Resources */,
+				53C15B5A6E32E5E3D1E146A2 /* Sources */,
+				BB0A9358ABBD57D49550819F /* Frameworks */,
+				9CEC0EE20FAA63417E601BB3 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -121,22 +127,22 @@
 			);
 			name = ChatDemo;
 			packageProductDependencies = (
-				464F3FF2FADD6852ADA1FA25 /* IMKit */,
+				A979E773CB1085449D960272 /* IMKit */,
 			);
 			productName = ChatDemo;
-			productReference = 82DB2A7AC3D07B39233735B4 /* ChatDemo.app */;
+			productReference = 887D84C55642EDFA104AE640 /* ChatDemo.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		30E08271BABFE1D95E46146A /* Project object */ = {
+		AF4BB5BA6C01359878E56F51 /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
 				LastSwiftUpdateCheck = 1600;
 				LastUpgradeCheck = 1600;
 			};
-			buildConfigurationList = 3835CE7F5C1AEC45C4D38FDC /* Build configuration list for PBXProject "ChatDemo" */;
+			buildConfigurationList = 994394A1C5A60D68E71637E2 /* Build configuration list for PBXProject "ChatDemo" */;
 			compatibilityVersion = "Xcode 3.2";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
@@ -144,23 +150,23 @@
 				en,
 				Base,
 			);
-			mainGroup = A3E8D24460B7E3EEEABD53FD;
+			mainGroup = DAB05D4A6F75DCACA556DF06;
 			minimizedProjectReferenceProxies = 0;
 			packageReferences = (
-				0366E58B52D924C852527650 /* XCLocalSwiftPackageReference "ios" */,
+				31D416DF7230CBBA6036A8AE /* XCLocalSwiftPackageReference "ios" */,
 			);
 			preferredProjectObjectVersion = 100;
-			productRefGroup = EB0828F2F1F08284CF128E69 /* Products */;
+			productRefGroup = E6AE2BD87283D04D6A0B1532 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				26A84708BC45151C83F0915C /* ChatDemo */,
+				A6E73E4083ECE94362A7EB58 /* ChatDemo */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		7E52BC7B18979184F6C1A3D9 /* Resources */ = {
+		9CEC0EE20FAA63417E601BB3 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -170,65 +176,30 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		F90E91D6D10B4F871509F540 /* Sources */ = {
+		53C15B5A6E32E5E3D1E146A2 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				4633B874D2999B4969101A43 /* AppDelegate.swift in Sources */,
-				BD11A9903DFF298AD52E5FFB /* AppModel.swift in Sources */,
-				9FB336617668812FD7F6B9FD /* ChatViewController.swift in Sources */,
-				1C168D177B3D3E8FA8336FDF /* ConversationsViewController.swift in Sources */,
-				F7B68E2C72388B5C5B564D76 /* GroupManageViewController.swift in Sources */,
-				BB8BFF05857AD1FC90B65A60 /* LoginViewController.swift in Sources */,
-				8EE8F1F505C34933B75B83DB /* MainTabBarController.swift in Sources */,
-				C4C771672F64C56635302D93 /* PlaygroundViewController.swift in Sources */,
-				1036EC35FE1C00909E00EF86 /* ProfileViewController.swift in Sources */,
-				8B77CF8A62ACFB4F7C007B0B /* SceneDelegate.swift in Sources */,
-				1368DC2F4D2D9B269F5F36BD /* UIHelpers.swift in Sources */,
+				5F491F77A054A6C61CA8F3F9 /* AppDelegate.swift in Sources */,
+				E9478F3F1C439A84DD6D1C6C /* AppModel.swift in Sources */,
+				7AB143D73262962AA258A1C2 /* ChatViewController.swift in Sources */,
+				91E7C2B4B7AB7AC5CFDEA5CE /* ConversationsViewController.swift in Sources */,
+				843564D6DE0020D421791CBD /* GroupManageViewController.swift in Sources */,
+				F5DBB558E221B29089FAD35A /* LoginViewController.swift in Sources */,
+				B6AB8582E216850F592480CF /* MainTabBarController.swift in Sources */,
+				149B99AFD4168EE4F61946D2 /* NewChatViewController.swift in Sources */,
+				75423DDFD589A7852178BC4C /* PlaygroundViewController.swift in Sources */,
+				4E6ACE3B224869B729681E63 /* ProfileViewController.swift in Sources */,
+				97CC1952D563DAFD438C0101 /* SceneDelegate.swift in Sources */,
+				6E5F0D74F0D5811B6E671198 /* StreamStyle.swift in Sources */,
+				C4CF0D0F009B259518AC18F5 /* UIHelpers.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
-		4B4C83B1D3B25AF323AA0663 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_STYLE = Automatic;
-				INFOPLIST_FILE = ChatDemo/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.xiaofeng.chatdemo;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		761CF593C2E2AEFFBAAB7B5B /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_STYLE = Automatic;
-				INFOPLIST_FILE = ChatDemo/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.xiaofeng.chatdemo;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				VALIDATE_PRODUCT = YES;
-			};
-			name = Release;
-		};
-		928C8C5367EF0EEB6C878DBB /* Debug */ = {
+		0EAC1E3457E863CC56882F67 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -289,7 +260,44 @@
 			};
 			name = Debug;
 		};
-		D59D24B92E112109D98CD3ED /* Release */ = {
+		1B63546DB06ADE3C5586561B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = ChatDemo/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.xiaofeng.chatdemo;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		90AD656184A73C45A571C018 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = ChatDemo/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.xiaofeng.chatdemo;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA56F396B73FBDB5894CF8B4 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -346,20 +354,20 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		0D45D360027782C5EB3B55A5 /* Build configuration list for PBXNativeTarget "ChatDemo" */ = {
+		918CF25422B5CB10F09D72C6 /* Build configuration list for PBXNativeTarget "ChatDemo" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				761CF593C2E2AEFFBAAB7B5B /* Release */,
-				4B4C83B1D3B25AF323AA0663 /* Debug */,
+				1B63546DB06ADE3C5586561B /* Release */,
+				90AD656184A73C45A571C018 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		3835CE7F5C1AEC45C4D38FDC /* Build configuration list for PBXProject "ChatDemo" */ = {
+		994394A1C5A60D68E71637E2 /* Build configuration list for PBXProject "ChatDemo" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				928C8C5367EF0EEB6C878DBB /* Debug */,
-				D59D24B92E112109D98CD3ED /* Release */,
+				0EAC1E3457E863CC56882F67 /* Debug */,
+				AA56F396B73FBDB5894CF8B4 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -367,19 +375,19 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		0366E58B52D924C852527650 /* XCLocalSwiftPackageReference "ios" */ = {
+		31D416DF7230CBBA6036A8AE /* XCLocalSwiftPackageReference "ios" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../../../sdk/ios;
 		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		464F3FF2FADD6852ADA1FA25 /* IMKit */ = {
+		A979E773CB1085449D960272 /* IMKit */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 0366E58B52D924C852527650 /* XCLocalSwiftPackageReference "ios" */;
+			package = 31D416DF7230CBBA6036A8AE /* XCLocalSwiftPackageReference "ios" */;
 			productName = IMKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
-	rootObject = 30E08271BABFE1D95E46146A /* Project object */;
+	rootObject = AF4BB5BA6C01359878E56F51 /* Project object */;
 }

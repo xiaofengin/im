@@ -1,16 +1,22 @@
 package com.xiaofeng.imexample
 
-import android.content.Intent
+import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -29,66 +35,153 @@ import java.util.Locale
 
 class ChatActivity : AppCompatActivity() {
     private val scope = CoroutineScope(Dispatchers.Main + Job())
-    private val messages = mutableListOf<IMMessage>()
-    private lateinit var adapter: MsgAdapter
+    private var messages: List<IMMessage> = emptyList()
+    private lateinit var adapter: StreamMessageAdapter
+    private lateinit var rv: RecyclerView
     private lateinit var statusText: TextView
     private lateinit var inputEt: EditText
-    private lateinit var progressLabel: TextView
+    private lateinit var progressBar: ProgressBar
+    private lateinit var subtitleTv: TextView
     private var cid: String = ""
     private var convType = 1
-    private var peerUid = ""
     private var currentUploadTaskID = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         cid = intent.getStringExtra("cid") ?: ""
-        val title = intent.getStringExtra("title") ?: cid
+        val titleStr = intent.getStringExtra("title") ?: cid
         convType = intent.getIntExtra("type", if (cid.startsWith("g:")) 2 else 1)
-        peerUid = intent.getStringExtra("peer_uid") ?: ""
+        val memberCount = intent.getLongExtra("member_count", 0L)
 
-        val root = vBox().apply { setBackgroundColor(Color.WHITE) }
-        val bar = hBox().apply {
-            addView(button("返回") { finish() })
-            addView(text(title, 17f, true).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            addView(button("功能") { showFeatureMenu() })
-            if (convType == 2 || cid.startsWith("g:")) {
-                addView(button("群管理") {
-                    startActivity(Intent(this@ChatActivity, GroupDetailActivity::class.java)
-                        .putExtra("cid", cid))
-                })
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(StreamColors.BG_CHAT)
+        }
+
+        // 自定义会话头部（返回 + 头像 + 标题/在线副标题 + 群资料 + 更多）
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.WHITE)
+            elevation = dp(4).toFloat()
+            setPadding(dp(4), dp(4), dp(8), dp(4))
+        }
+        val backIv = ImageView(this).apply {
+            setImageResource(R.drawable.ic_back)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setOnClickListener { finish() }
+        }
+        val headerAvatar = StreamAvatarView(this).apply {
+            configure(titleStr, group = convType == 2, online = convType == 1)
+        }
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val titleTv = text(titleStr, 16f, true).apply {
+            setTextColor(StreamColors.TEXT_MAIN)
+            maxLines = 1
+            ellipsize(this)
+        }
+        subtitleTv = text(if (convType == 2) (if (memberCount > 0) "$memberCount 名成员" else "群聊") else "● 在线", 11.5f, false).apply {
+            setTextColor(if (convType == 2) StreamColors.TEXT_SUB else StreamColors.ONLINE)
+        }
+        titleCol.addView(titleTv)
+        titleCol.addView(subtitleTv)
+
+        header.addView(backIv, LinearLayout.LayoutParams(dp(40), dp(40)))
+        header.addView(headerAvatar, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(2); marginEnd = dp(10) })
+        header.addView(titleCol, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (convType == 2) {
+            val groupBtn = text("群资料", 13f, true).apply {
+                setTextColor(StreamColors.BLUE)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setOnClickListener {
+                    startActivity(android.content.Intent(this@ChatActivity, GroupDetailActivity::class.java).putExtra("cid", cid))
+                }
+            }
+            header.addView(groupBtn)
+        }
+        val moreIv = ImageView(this).apply {
+            setImageResource(R.drawable.ic_more)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setOnClickListener { showFeatureMenu() }
+        }
+        header.addView(moreIv, LinearLayout.LayoutParams(dp(36), dp(36)))
+        root.addView(header)
+
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            visibility = View.GONE
+            progressTintList = android.content.res.ColorStateList.valueOf(StreamColors.BLUE)
+        }
+        root.addView(progressBar, lp(ViewGroup.LayoutParams.MATCH_PARENT, 2))
+
+        statusText = text("", 11f).apply { setTextColor(StreamColors.TEXT_SUB); visibility = View.GONE }
+
+        adapter = StreamMessageAdapter(this)
+        rv = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@ChatActivity)
+            adapter = this@ChatActivity.adapter
+            clipToPadding = false
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        root.addView(rv, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(statusText)
+
+        // 底部 Stream 风输入区：圆形浅蓝 + + 胶囊输入框 + 蓝色圆形发送键
+        val composerWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+            elevation = dp(8).toFloat()
+        }
+        val hairline = View(this).apply { setBackgroundColor(StreamColors.BORDER) }
+        composerWrap.addView(hairline, lp(ViewGroup.LayoutParams.MATCH_PARENT, 1))
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        val plusBox = FrameLayout(this).apply {
+            background = streamPill(StreamColors.BLUE_SOFT, 19f, this@ChatActivity)
+            setOnClickListener { showAttachmentMenu() }
+        }
+        val plusIv = ImageView(this).apply {
+            setImageResource(R.drawable.ic_plus)
+            setColorFilter(StreamColors.BLUE)
+        }
+        plusBox.addView(plusIv, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+
+        inputEt = EditText(this).apply {
+            hint = "写消息…"
+            textSize = 15f
+            setTextColor(StreamColors.TEXT_MAIN)
+            setHintTextColor(StreamColors.TEXT_SUB)
+            background = streamStrokePill(StreamColors.BG_CHAT, StreamColors.BORDER, 20, this@ChatActivity)
+            setPadding(dp(14), 0, dp(14), 0)
+            maxLines = 1
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEND) { sendCurrentDraft(); true } else false
             }
         }
-        root.addView(bar)
-
-        statusText = text("", 12f).apply { setTextColor(Color.parseColor("#D97706")) }
-        root.addView(statusText)
-        progressLabel = text("", 11f).apply { setTextColor(Color.parseColor("#2563EB")) }
-        root.addView(progressLabel)
-
-        adapter = MsgAdapter(messages, AppSession.uid) { msg -> onMessageLongPress(msg) }
-        val rv = RecyclerView(this)
-        rv.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
-        rv.adapter = adapter
-        root.addView(rv, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        val inputRow = hBox()
-        inputEt = input("输入消息")
-        inputRow.addView(inputEt, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        inputRow.addView(button("附件") { showAttachmentMenu() })
-        inputRow.addView(button("发送") { sendCurrentDraft() })
-        root.addView(inputRow)
+        val sendBox = ImageView(this).apply {
+            setImageResource(R.drawable.ic_send)
+            background = streamPill(StreamColors.BLUE, 19f, this@ChatActivity)
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setOnClickListener { sendCurrentDraft() }
+        }
+        row.addView(plusBox, lp(dp(38), dp(38)))
+        row.addView(inputEt, lp(0, dp(40), 1f).apply { marginStart = dp(10); marginEnd = dp(10) })
+        row.addView(sendBox, lp(dp(38), dp(38)))
+        composerWrap.addView(row)
+        root.addView(composerWrap)
 
         setContentView(root)
 
-        val client = AppSession.client
-        client?.setUploadProgress { taskID, sent, total ->
+        AppSession.client?.setUploadProgress { taskID, sent, total ->
             runOnUiThread {
                 currentUploadTaskID = taskID
-                val pct = if (total > 0) (sent * 100 / total).toInt() else 0
-                progressLabel.text = "附件上传进度：$sent/$total bytes ($pct%) · taskID=${taskID.take(8)}"
+                progressBar.visibility = View.VISIBLE
+                if (total > 0) progressBar.progress = ((sent * 1000 / total).toInt()).coerceIn(0, 1000)
             }
         }
 
@@ -99,6 +192,7 @@ class ChatActivity : AppCompatActivity() {
         }
 
         loadMessages(remote = true)
+        if (convType == 2) loadGroupMemberCount()
 
         val autoSend = intent.getStringExtra("auto_send_text")
         if (!autoSend.isNullOrEmpty()) {
@@ -107,86 +201,53 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
+    private fun loadGroupMemberCount() {
+        val client = AppSession.client ?: return
+        scope.launch {
+            try {
+                val g = client.getGroup(cid)
+                subtitleTv.text = "${g.memberCount} 名成员 · 点击查看群资料"
+                titleTvClickGroup()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun titleTvClickGroup() {}
+
     override fun onDestroy() {
         AppSession.client?.setUploadProgress(null)
         super.onDestroy()
+    }
+
+    private fun scrollBottom(smooth: Boolean) {
+        rv.post {
+            if (adapter.itemCount > 0) {
+                if (smooth) rv.smoothScrollToPosition(adapter.itemCount - 1) else rv.scrollToPosition(adapter.itemCount - 1)
+            }
+        }
     }
 
     private fun loadMessages(remote: Boolean) {
         val client = AppSession.client ?: return
         scope.launch {
             if (remote) {
-                try {
-                    client.getMessagesRemote(cid, direction = 1, limit = 100)
-                } catch (e: Exception) {
-                    statusText.text = "拉远端失败（稍后重试）：${e.message}"
-                }
+                try { client.getMessagesRemote(cid, direction = 1, limit = 100) } catch (_: Exception) {}
             }
             try {
                 val local = client.getMessagesLocal(cid, direction = 1, limit = 200)
-                messages.clear()
-                messages.addAll(local.messages.sortedBy { it.seq })
-                adapter.notifyDataSetChanged()
-                val last = messages.lastOrNull()
-                if (last != null) {
-                    try { client.markRead(cid, last.seq) } catch (_: Exception) {}
-                }
-                if (local.expired) {
-                    statusText.text = "更早的消息已过期（startSeq=${local.startSeq}）"
-                } else if (messages.isNotEmpty()) {
-                    statusText.text = "本地缓存 ${messages.size} 条 · 长按消息可编辑/撤回/删除/查回执"
+                val last = local.messages.lastOrNull()
+                if (last != null) { try { client.markRead(cid, last.seq) } catch (_: Exception) {} }
+                val oldCount = adapter.itemCount
+                messages = local.messages
+                adapter.submit(buildStreamRows(messages, AppSession.uid, convType == 2))
+                if (local.expired) showHint("更早的消息已过期（startSeq=${local.startSeq}）")
+                if (remote || oldCount != adapter.itemCount || messages.lastOrNull()?.seq != oldCount.toLong()) {
+                    scrollBottom(false)
                 }
             } catch (e: Exception) {
-                statusText.text = "加载消息失败：${e.message}"
+                showHint("加载失败：${e.message}")
             }
         }
-    }
-
-    private fun sendCurrentDraft() {
-        val text = inputEt.text.toString().trim()
-        val client = AppSession.client ?: return
-        if (text.isEmpty()) return
-        inputEt.setText("")
-        statusText.text = "发送中..."
-        scope.launch {
-            try {
-                val r = client.sendText(cid, text)
-                statusText.text = "已发送 seq=${r.seq}"
-                loadMessages(remote = false)
-            } catch (e: IMException) {
-                inputEt.setText(text)
-                statusText.text = "发送失败(${e.code})：${e.message}"
-            } catch (e: Exception) {
-                inputEt.setText(text)
-                statusText.text = "发送异常：${e.message}"
-            }
-        }
-    }
-
-    private fun showFeatureMenu() {
-        val options = mutableListOf("加载更早远端历史 getMessagesRemote", "仅本地刷新 getMessagesLocal", "搜索本会话 searchLocal")
-        if (convType == 2) options.add("查最新一条群消息已读回执 getReadReceipt")
-        AlertDialog.Builder(this).setTitle("聊天功能")
-            .setItems(options.toTypedArray()) { _, which ->
-                val title = options[which]
-                when {
-                    title.startsWith("加载更早") -> loadOlder()
-                    title.startsWith("仅本地") -> loadMessages(remote = false)
-                    title.startsWith("搜索") -> promptInput("搜索本会话（本地）", "") { kw ->
-                        val client = AppSession.client ?: return@promptInput
-                        scope.launch {
-                            val list = client.searchLocal(kw, cid = cid, limit = 30)
-                            statusText.text = "searchLocal('$kw') 命中 ${list.size} 条"
-                        }
-                    }
-                    title.startsWith("查最新") -> {
-                        val last = messages.lastOrNull() ?: return@setItems
-                        // label 已选中项
-
-                        showReceipt(last.seq)
-                    }
-                }
-            }.show()
     }
 
     private fun loadOlder() {
@@ -196,93 +257,121 @@ class ChatActivity : AppCompatActivity() {
             try {
                 val page = client.getMessagesRemote(cid, anchorSeq = anchor, direction = 1, limit = 20)
                 val local = client.getMessagesLocal(cid, anchorSeq = 0, direction = 1, limit = 300)
-                messages.clear()
-                messages.addAll(local.messages.sortedBy { it.seq })
-                adapter.notifyDataSetChanged()
-                statusText.text = if (page.expired) "更早的消息已过期 expired=true（startSeq=${page.startSeq}）"
-                    else "向上翻页拉取 ${page.messages.size} 条 hasMore=${page.hasMore}"
+                messages = local.messages
+                adapter.submit(buildStreamRows(messages, AppSession.uid, convType == 2))
+                showHint(if (page.expired) "更早的消息已过期（startSeq=${page.startSeq}）" else "向上翻页获取 ${page.messages.size} 条，hasMore=${page.hasMore}")
+            } catch (e: Exception) { showHint("拉历史失败：${e.message}") }
+        }
+    }
+
+    private fun sendCurrentDraft() {
+        val text = inputEt.text.toString().trim()
+        val client = AppSession.client ?: return
+        if (text.isEmpty()) return
+        inputEt.setText("")
+        scope.launch {
+            try {
+                client.sendText(cid, text)
+                loadMessages(remote = false)
+                scrollBottom(true)
+            } catch (e: IMException) {
+                inputEt.setText(text)
+                showHint("发送失败(${e.code})：${e.message}")
             } catch (e: Exception) {
-                statusText.text = "拉取历史失败：${e.message}"
+                inputEt.setText(text)
+                showHint("发送异常：${e.message}")
             }
         }
     }
 
-    private fun showAttachmentMenu() {
-        val opts = arrayOf(
-            "生成测试 PNG 图片并发送（sendMessageWithAttachment）",
-            "生成文本文件并发送附件消息",
-            "仅上传文件 uploadFile（查看返回 URL）",
-            "取消当前上传 cancelUpload",
-        )
-        AlertDialog.Builder(this).setTitle("附件与文件上传（MinIO S3）")
-            .setItems(opts) { _, which ->
-                when (which) {
-                    0 -> sendGeneratedImage()
-                    1 -> sendTextFile()
-                    2 -> uploadOnly()
-                    3 -> {
-                        val client = AppSession.client ?: return@setItems
-                        if (currentUploadTaskID.isNotEmpty()) {
-                            client.cancelUpload(currentUploadTaskID)
-                            progressLabel.text = "已调用 cancelUpload($currentUploadTaskID)"
-                        } else {
-                            progressLabel.text = "当前没有进行中的上传 taskID"
-                        }
+    private fun showHint(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        statusText.visibility = View.VISIBLE
+        statusText.text = msg
+    }
+
+    private fun showFeatureMenu() {
+        val options = mutableListOf("向上加载更早历史", "搜索聊天记录", "刷新本地与远端消息")
+        if (convType == 2) options.add("查看最新群消息已读回执")
+        AlertDialog.Builder(this).setTitle("更多功能").setItems(options.toTypedArray()) { _, i ->
+            when (i) {
+                0 -> loadOlder()
+                1 -> promptInput("搜索聊天记录", "") { kw ->
+                    val client = AppSession.client ?: return@promptInput
+                    scope.launch {
+                        val list = client.searchLocal(kw, cid = cid, limit = 30)
+                        AlertDialog.Builder(this@ChatActivity).setTitle("本会话命中 ${list.size} 条")
+                            .setMessage(list.take(10).joinToString("\n") { "- ${it.text ?: "[附件]"}" }.ifEmpty { "无命中" })
+                            .setPositiveButton("好", null).show()
                     }
                 }
-            }.show()
+                2 -> loadMessages(true)
+                3 -> messages.lastOrNull()?.let { showReceipt(it.seq) }
+            }
+        }.show()
+    }
+
+    private fun showAttachmentMenu() {
+        val opts = arrayOf(
+            "生成测试图片并发送",
+            "发送文本文件附件",
+            "仅上传文件（uploadFile）",
+            "取消当前上传（cancelUpload）",
+        )
+        AlertDialog.Builder(this).setTitle("发送附件").setItems(opts) { _, which ->
+            when (which) {
+                0 -> sendAttachment(2, makeDemoPng(), "demo-${System.currentTimeMillis()}.png", "image/png")
+                1 -> sendAttachment(5, "Android Stream 风测试附件\n时间：${Date()}\n".toByteArray(), "note-${System.currentTimeMillis()}.txt", "text/plain")
+                2 -> uploadOnly()
+                3 -> {
+                    val client = AppSession.client ?: return@setItems
+                    if (currentUploadTaskID.isNotEmpty()) {
+                        client.cancelUpload(currentUploadTaskID)
+                        progressBar.visibility = View.GONE
+                        showHint("已取消上传")
+                    } else showHint("当前无进行中的上传任务")
+                }
+            }
+        }.show()
     }
 
     private fun makeDemoPng(): ByteArray {
-        val bmp = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
+        val bmp = Bitmap.createBitmap(360, 220, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        canvas.drawColor(Color.parseColor("#0D9488"))
-        val p = Paint().apply { color = Color.WHITE; textSize = 26f; isAntiAlias = true }
-        canvas.drawText("Android ChatDemo", 24f, 88f, p)
-        canvas.drawText(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()), 24f, 130f, p)
+        canvas.drawColor(Color.parseColor("#005FFF"))
+        val p = Paint().apply { color = Color.WHITE; textSize = 28f; isAntiAlias = true; isFakeBoldText = true }
+        canvas.drawText("IM Stream Style", 26f, 110f, p)
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
         return out.toByteArray()
     }
 
-    private fun sendGeneratedImage() {
-        val data = makeDemoPng()
-        sendAttachment(2, data, "demo-${System.currentTimeMillis()}.png", "image/png")
-    }
-
-    private fun sendTextFile() {
-        val data = "这是 Android Demo 生成的测试文本附件\n时间：${Date()}\n".toByteArray(Charsets.UTF_8)
-        sendAttachment(5, data, "note-${System.currentTimeMillis()}.txt", "text/plain")
-    }
-
     private fun sendAttachment(type: Int, data: ByteArray, name: String, mime: String) {
         val client = AppSession.client ?: return
-        statusText.text = "附件上传发送中（${data.size} bytes）..."
+        progressBar.visibility = View.VISIBLE
+        progressBar.progress = 80
         scope.launch {
             try {
-                val r = client.sendMessageWithAttachment(cid, type, data = data, fileName = name, mimeType = mime)
-                statusText.text = "附件消息已发送 seq=${r.seq}"
+                client.sendMessageWithAttachment(cid, type, data = data, fileName = name, mimeType = mime)
+                showHint("附件发送成功")
                 loadMessages(remote = false)
-            } catch (e: Exception) {
-                statusText.text = "附件发送失败：${e.message}"
-            }
+                scrollBottom(true)
+            } catch (e: Exception) { showHint("附件失败：${e.message}") }
+            progressBar.visibility = View.GONE
         }
     }
 
     private fun uploadOnly() {
         val client = AppSession.client ?: return
-        val data = "uploadFile-only 测试内容".toByteArray()
-        statusText.text = "uploadFile 上传中..."
+        progressBar.visibility = View.VISIBLE
         scope.launch {
             try {
-                val r = client.uploadFile("upload-only.txt", "text/plain", data = data, messageType = 5)
-                statusText.text = "uploadFile 完成 size=${r.size}"
-                AlertDialog.Builder(this@ChatActivity).setTitle("uploadFile 结果")
-                    .setMessage("objectKey: ${r.objectKey}\nurl: ${r.url}\nthumbURL: ${r.thumbURL}\nformat: ${r.format}\nsize: ${r.size}")
+                val r = client.uploadFile("upload-only.txt", "text/plain", data = "uploadFile 演示".toByteArray(), messageType = 5)
+                AlertDialog.Builder(this@ChatActivity).setTitle("uploadFile 完成")
+                    .setMessage("objectKey: ${r.objectKey}\nsize: ${r.size}\nurl: ${r.url}")
                     .setPositiveButton("好", null).show()
-            } catch (e: Exception) {
-                statusText.text = "uploadFile 失败：${e.message}"
-            }
+            } catch (e: Exception) { showHint("上传失败：${e.message}") }
+            progressBar.visibility = View.GONE
         }
     }
 
@@ -290,60 +379,43 @@ class ChatActivity : AppCompatActivity() {
         val opts = mutableListOf<String>()
         val mineAndActive = msg.senderUID == AppSession.uid && msg.status != 2
         if (mineAndActive) {
-            opts.add("编辑消息 editMessage")
-            opts.add("撤回 recallMessage")
+            opts.add("编辑消息")
+            opts.add("撤回消息")
         }
-        opts.add("删除（仅自己）deleteMessage")
-        opts.add("删除（双方）deleteMessage(forAll=true)")
-        opts.add("标记已读到这条 markRead")
-        if (convType == 2) opts.add("查已读回执 getReadReceipt（群聊）")
-        else opts.add("单聊已读位置 readSeq / peerReadSeq")
+        opts.add("复制文本")
+        opts.add("删除（仅自己）")
+        opts.add("删除（双方）")
+        opts.add("标记已读到这条")
+        if (convType == 2) opts.add("查看已读回执")
 
-        AlertDialog.Builder(this).setTitle("seq=${msg.seq} · ${msg.senderUID}")
-            .setItems(opts.toTypedArray()) { _, which ->
-                val client = AppSession.client ?: return@setItems
-                val label = opts[which]
-                scope.launch {
-                    try {
-                        when {
-                            label.startsWith("编辑") -> {
-                                promptInput("编辑消息内容", msg.text ?: "") { newText ->
-                                    if (newText.isNotEmpty()) {
-                                        scope.launch {
-                                            val content = ProtoWriter().apply { putString(1, newText) }.toByteArray()
-                                            client.editMessage(cid, msg.seq, content)
-                                            loadMessages(remote = false)
-                                        }
-                                    }
+        AlertDialog.Builder(this).setTitle("消息 · seq=${msg.seq}").setItems(opts.toTypedArray()) { _, i ->
+            val label = opts[i]
+            val client = AppSession.client ?: return@setItems
+            scope.launch {
+                try {
+                    when {
+                        label == "编辑消息" -> promptInput("编辑消息", msg.text ?: "") { t ->
+                            if (t.isNotEmpty()) {
+                                scope.launch {
+                                    client.editMessage(cid, msg.seq, ProtoWriter().apply { putString(1, t) }.toByteArray())
+                                    loadMessages(false)
                                 }
                             }
-                            label.startsWith("撤回") -> {
-                                client.recallMessage(cid, msg.seq)
-                                loadMessages(remote = false)
-                            }
-                            label.startsWith("删除（仅") -> {
-                                client.deleteMessage(cid, listOf(msg.seq), false)
-                                loadMessages(remote = false)
-                            }
-                            label.startsWith("删除（双方") -> {
-                                client.deleteMessage(cid, listOf(msg.seq), true)
-                                loadMessages(remote = true)
-                            }
-                            label.startsWith("标记已读") -> {
-                                val seq = client.markRead(cid, msg.seq)
-                                statusText.text = "markRead 返回 seq=$seq"
-                            }
-                            label.startsWith("查已读") -> showReceipt(msg.seq)
-                            else -> {
-                                val conv = client.getConversations(limit = 100).conversations.firstOrNull { it.cid == cid }
-                                statusText.text = "单聊已读：我=${conv?.readSeq ?: 0}，对方=${conv?.peerReadSeq ?: 0}（群聊才支持 getReadReceipt）"
-                            }
                         }
-                    } catch (e: Exception) {
-                        statusText.text = "操作失败：${e.message}"
+                        label == "撤回消息" -> { client.recallMessage(cid, msg.seq); loadMessages(false) }
+                        label == "复制文本" -> {
+                            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("msg", msg.text ?: ""))
+                            showHint("已复制")
+                        }
+                        label.startsWith("删除（仅") -> { client.deleteMessage(cid, listOf(msg.seq), false); loadMessages(false) }
+                        label.startsWith("删除（双") -> { client.deleteMessage(cid, listOf(msg.seq), true); loadMessages(true) }
+                        label.startsWith("标记已读") -> { client.markRead(cid, msg.seq); loadMessages(false) }
+                        label == "查看已读回执" -> showReceipt(msg.seq)
                     }
-                }
-            }.show()
+                } catch (e: Exception) { showHint("操作失败：${e.message}") }
+            }
+        }.show()
     }
 
     private fun showReceipt(seq: Long) {
@@ -351,56 +423,134 @@ class ChatActivity : AppCompatActivity() {
         scope.launch {
             try {
                 val r = client.getReadReceipt(cid, seq)
-                AlertDialog.Builder(this@ChatActivity).setTitle("群消息已读回执")
-                    .setMessage("已读 ${r.readCount} 人 / 未读 ${r.unreadCount} 人\n已读用户：${if (r.readUIDs.isEmpty()) "（无）" else r.readUIDs.joinToString(", ")}")
+                AlertDialog.Builder(this@ChatActivity).setTitle("已读回执")
+                    .setMessage("已读 ${r.readCount} 人 / 未读 ${r.unreadCount} 人\n已读用户：${r.readUIDs.joinToString(", ")}")
                     .setPositiveButton("好", null).show()
-            } catch (e: Exception) {
-                statusText.text = "getReadReceipt 失败：${e.message}"
-            }
+            } catch (e: Exception) { showHint("回执查询失败：${e.message}") }
         }
     }
 
     private fun promptInput(title: String, initial: String, onOk: (String) -> Unit) {
-        val et = input("输入内容", initial)
-        AlertDialog.Builder(this).setTitle(title).setView(et)
+        val et = EditText(this).apply { setText(initial); setSingleLine(true) }
+        val box = FrameLayout(this).apply {
+            setPadding(dp(20), dp(6), dp(20), 0)
+            addView(et)
+        }
+        AlertDialog.Builder(this).setTitle(title).setView(box)
             .setPositiveButton("确定") { _, _ -> onOk(et.text.toString().trim()) }
             .setNegativeButton("取消", null).show()
     }
 
-    class MsgAdapter(private val data: List<IMMessage>, private val selfUid: String, private val onLong: (IMMessage) -> Unit) :
-        RecyclerView.Adapter<MsgAdapter.VH>() {
-        class VH(val row: LinearLayout, val bubble: TextView, val meta: TextView) : RecyclerView.ViewHolder(row)
+    class StreamMessageAdapter(private val activity: Activity) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        private var rows: List<StreamRow> = emptyList()
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+        fun submit(newRows: List<StreamRow>) {
+            rows = newRows
+            notifyDataSetChanged()
+        }
+
+        companion object {
+            private const val TYPE_DATE = 0
+            private const val TYPE_MSG = 1
+        }
+
+        override fun getItemViewType(position: Int): Int = if (rows[position] is StreamRow.Date) TYPE_DATE else TYPE_MSG
+        override fun getItemCount(): Int = rows.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
             val ctx = parent.context
+            if (viewType == TYPE_DATE) {
+                val wrap = FrameLayout(ctx)
+                val tv = ctx.text("", 11f, true).apply {
+                    setTextColor(StreamColors.TEXT_SUB)
+                    gravity = Gravity.CENTER
+                    setPadding(ctx.dp(10), ctx.dp(3), ctx.dp(10), ctx.dp(3))
+                    background = streamPill(Color.parseColor("#EEF0F5"), 11f, ctx)
+                }
+                wrap.addView(tv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+                return DateVH(wrap, tv)
+            }
+
             val row = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(ctx.dp(8), ctx.dp(4), ctx.dp(8), ctx.dp(4))
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM
+                setPadding(ctx.dp(12), 0, ctx.dp(12), 0)
             }
-            val meta = ctx.text("", 11f).apply { setTextColor(Color.GRAY) }
-            val bubble = ctx.text("", 15f).apply { setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8)) }
-            row.addView(meta)
-            row.addView(bubble)
-            return VH(row, bubble, meta)
+            val avatar = StreamAvatarView(ctx)
+            val bubbleCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            val senderTv = ctx.text("", 11f).apply { setTextColor(StreamColors.TEXT_SUB) }
+            val bubbleTv = ctx.text("", 15.5f).apply {
+                setPadding(ctx.dp(12), ctx.dp(9), ctx.dp(12), ctx.dp(9))
+                setLineSpacing(ctx.dp(2).toFloat(), 1.0f)
+                maxWidth = (ctx.resources.displayMetrics.widthPixels * 0.72f).toInt()
+            }
+            val metaTv = ctx.text("", 10f).apply { setTextColor(StreamColors.TEXT_SUB) }
+            bubbleCol.addView(senderTv)
+            bubbleCol.addView(bubbleTv)
+            bubbleCol.addView(metaTv)
+            row.addView(avatar, LinearLayout.LayoutParams(ctx.dp(26), ctx.dp(26)))
+            val bColLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            row.addView(bubbleCol, bColLp)
+            return MsgVH(row, avatar, bubbleCol, senderTv, bubbleTv, metaTv, bColLp)
         }
 
-        override fun getItemCount(): Int = data.size
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            when (val r = rows[position]) {
+                is StreamRow.Date -> (holder as DateVH).label.text = r.text
+                is StreamRow.Msg -> {
+                    val h = holder as MsgVH
+                    val ctx = h.itemView.context
+                    val mine = r.msg.senderUID == AppSession.uid
+                    h.row.gravity = if (mine) Gravity.END else Gravity.START
+                    h.row.setPadding(ctx.dp(12), 0, ctx.dp(12), if (r.isTail) ctx.dp(8) else ctx.dp(2))
 
-        override fun onBindViewHolder(holder: VH, position: Int) {
-            val m = data[position]
-            val mine = m.senderUID == selfUid
-            holder.meta.text = "${m.senderUID} · seq=${m.seq}" + (if (m.version > 1) "（已编辑）" else "")
-            holder.meta.gravity = if (mine) Gravity.END else Gravity.START
-            holder.row.gravity = if (mine) Gravity.END else Gravity.START
-            holder.bubble.text = when {
-                m.status == 2 -> "[已撤回]"
-                m.text != null -> m.text
-                m.type == 2 -> "[图片附件]"
-                m.type == 5 -> "[文件附件]"
-                else -> "[消息 ${m.type}]"
+                    if (mine) {
+                        h.avatar.visibility = View.GONE
+                    } else {
+                        h.avatar.visibility = View.VISIBLE
+                        h.avatar.configure(r.msg.senderUID)
+                    }
+
+                    if (r.showSender) {
+                        h.senderTv.visibility = View.VISIBLE
+                        h.senderTv.text = r.msg.senderUID
+                    } else {
+                        h.senderTv.visibility = View.GONE
+                    }
+
+                    h.bubbleTv.text = streamBubbleText(r.msg)
+                    if (r.msg.status == 2) {
+                        h.bubbleTv.setTextColor(StreamColors.TEXT_SUB)
+                        h.bubbleTv.background = streamBubbleBg(Color.parseColor("#EEEFF2"), mine, r.isTail, ctx)
+                    } else if (mine) {
+                        h.bubbleTv.setTextColor(Color.WHITE)
+                        h.bubbleTv.background = streamBubbleBg(StreamColors.BLUE, true, r.isTail, ctx)
+                    } else {
+                        h.bubbleTv.setTextColor(StreamColors.TEXT_MAIN)
+                        h.bubbleTv.background = streamBubbleBg(StreamColors.BUBBLE_OTHER, false, r.isTail, ctx)
+                    }
+                    val ticks = if (mine) (if (r.isRead) " ✓✓" else " ✓") else ""
+                    h.metaTv.text = streamTimeShort(r.msg.createdAt) + ticks
+                    h.metaTv.gravity = if (mine) Gravity.END else Gravity.START
+                    h.bubbleLp.marginStart = if (mine) 0 else ctx.dp(8)
+                    h.bubbleCol.layoutParams = h.bubbleLp
+
+                    h.bubbleTv.setOnLongClickListener {
+                        (activity as? ChatActivity)?.let { act -> act.onLongForAdapter(r.msg) }
+                        true
+                    }
+                }
             }
-            holder.bubble.background = roundBg(if (mine) "#C9F7D4" else "#F1F2F4", 10, holder.row.context)
-            holder.bubble.setOnLongClickListener { onLong(m); true }
         }
+
+        private class DateVH(v: View, val label: TextView) : RecyclerView.ViewHolder(v)
+        private class MsgVH(
+            val row: LinearLayout, val avatar: StreamAvatarView, val bubbleCol: LinearLayout,
+            val senderTv: TextView, val bubbleTv: TextView, val metaTv: TextView, val bubbleLp: LinearLayout.LayoutParams,
+        ) : RecyclerView.ViewHolder(row)
     }
+
+    // 暴露给内部 Adapter 的长按回调
+    fun onLongForAdapter(msg: IMMessage) = onMessageLongPress(msg)
+
 }

@@ -14,10 +14,10 @@
     - `POST /demo/admin/send`：以业务方 HMAC 签名（`api.Sign`）转发调用 imserver 管理接口 `POST /api/v1/messages`，演示「服务端主动发客服/系统消息」；
     - 启动时自动 `EnsureBucket` 确保 MinIO bucket 存在，并幂等写入欢迎消息。
 - **iOS（Swift + UIKit）**
-  - 路径：`examples/chat-demo/ios/`（**纯代码 UIKit 开发，不使用 SwiftUI、不使用 Storyboard**），适配现代 iOS 的 `UIWindowSceneDelegate` Scene Lifecycle。
+  - 路径：`examples/chat-demo/ios/`（**纯代码 UIKit 开发，不使用 SwiftUI、不使用 Storyboard**），适配现代 iOS 的 `UIWindowSceneDelegate` Scene Lifecycle；视图组件仿 GetStream `stream-chat-swift` 视觉语言（`StreamStyle.swift`）。
   - 工程文件：`ChatDemo.xcodeproj`（仓库已包含，也可运行 `ruby generate_project.rb` 重新生成；引用本地 Swift Package `../../../sdk/ios` 的 `IMKit`）。
 - **Android（Kotlin 原生 View）**
-  - 路径：`sdk/android/app`（Kotlin 程序式 Android View：`RecyclerView` / `EditText` / `AlertDialog` / `ScrollView`，无 Compose 依赖），模块名 `:app`，包名 `com.xiaofeng.imexample`。
+  - 路径：`sdk/android/app`（Kotlin 程序式 Android View：`RecyclerView` / `EditText` / `AlertDialog` / `FrameLayout`，无 Compose 依赖），模块名 `:app`，包名 `com.xiaofeng.imexample`；界面组件仿 GetStream `stream-chat-android` 视觉语言（`StreamUi.kt` + 自绘 `StreamAvatarView` + 矢量图标 `res/drawable/`）。
 
 ## 2. 一键启动与运行
 
@@ -106,15 +106,34 @@ bash examples/chat-demo/scripts/verify-demo.sh
 
 会依次执行：iOS UIKit `xcodebuild` 构建、Android `:app:assembleDebug` 与 `:imcore:testDebugUnitTest`、`server` 的 `imserver`/`imdemo` 编译。
 
-## 3. 实测效果（已在模拟器连接真实服务端运行验证）
+## 3. Stream Chat 风格界面设计与实测效果
 
-![Android 实时聊天](screenshots/android-chat-live.jpg)
-![iOS SDK API 自检](screenshots/ios-uikit-selftest.jpg)
-![Android SDK API 自检](screenshots/android-sdk-selftest.jpg)
+参考 [GetStream/stream-chat-swift](https://github.com/GetStream/stream-chat-swift) 与 [GetStream/stream-chat-android](https://github.com/GetStream/stream-chat-android) 的经典 UI 设计：
 
-本机实测记录：
-- iOS UIKit App 在 iOS 模拟器真实登录 `demoalice`/`demobob`，SDK 工具箱一键自检 **29/29 通过、失败 0**（含 MinIO 文件上传与附件消息、群消息已读回执等）；
-- Android App 在 `emulator-5554` 真实登录，Bob 账号通过另一真实 WS 连接发来的消息在 Alice 聊天页实时上屏；SDK 工具箱一键自检 **28/28 通过、失败 0**（含 MinIO 上传）。
+- **频道列表（ChatChannelList）**：30sp 大标题与在线状态指示、右上角发起会话按钮、浅灰圆角搜索框（放大镜图标，实时过滤会话，回车执行本地全文检索 FTS）、「全部 / 单聊 / 群聊」胶囊筛选条、彩色确定性首字母头像（群聊双人图标头像）与右下角在线绿点、单行截断的标题与消息摘要、右侧时间与蓝色圆角未读数徽标（`99+` 封顶）、左滑快捷操作（iOS：清空/免打扰/置顶）与右下角悬浮阴影蓝色 `+` 按钮（FAB）。点击右上角发起图标或悬浮 `+` 会打开**带头像列表的选人页**（支持单选直接单聊、多选打勾建群）。
+- **聊天消息列表（MessageList）**：
+  - 自定义会话导航头：头像 + 会话名 + 在线/成员数副标题 + 右侧更多菜单；
+  - 品牌蓝（`#005FFF`）己方右侧气泡（白字）与浅灰（`#F2F3F5`）对方左侧气泡（深字）；
+  - **气泡按发送方与时间分组**：同一发送方 5 分钟内的连续消息收紧间距、中间气泡保持圆角、组尾气泡保留**小半径尖角**（`4dp`）并只在尾气泡显示对方头像（Stream 标志性细节）；群聊组首显示发送者名字；
+  - 日期分隔胶囊（`今天` / `昨天` / `yyyy年M月d日`）、气泡底部或下方的时间与小勾已读状态（`✓` / `✓✓`）；
+  - 底部白色浮起输入区：浅蓝圆形 `+` 附件键 + 圆角描边胶囊输入框 + **蓝色圆形向上箭头发送键**（支持键盘回车直接发送、键盘自适应升降与自动滚到底部）；
+  - 长按任意气泡弹出编辑/撤回/复制/双方删除/自己删除/标记已读/已读回执菜单（完整保留 SDK 能力，不露杂乱表单按钮）。
+
+iOS 实测效果（iPhone 模拟器连接真实服务端）：
+
+![iOS 频道列表](screenshots/ios-stream-list.jpg)
+![iOS 聊天消息流](screenshots/ios-stream-chat.jpg)
+
+Android 实测效果（Android 模拟器连接真实服务端，实时收到 Bob 发来的消息上屏）：
+
+![Android 频道列表](screenshots/android-stream-list.jpg)
+![Android 聊天消息流](screenshots/android-stream-chat.jpg)
+
+### 回归验证记录（UI 重做后）
+
+- iOS UIKit App 在模拟器上 `-demo-run-selftest` 自检结果 JSON：`okCount = 29, failCount = 0`（全部通过）；
+- Android App 在模拟器上 `run_selftest` 自检结果文件：`okCount = 28, failCount = 0`（全部通过，含 MinIO 上传）；
+- 脚本 `examples/chat-demo/scripts/verify-demo.sh` 三端编译与 Android SDK 单元测试全部通过。
 
 ## 4. SDK API 覆盖矩阵
 

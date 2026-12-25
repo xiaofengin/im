@@ -87,9 +87,9 @@ extension UIView {
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             topAnchor.constraint(equalTo: other.topAnchor, constant: top),
-            bottomAnchor.constraint(equalTo: other.bottomAnchor, constant: -bottom),
+            bottomAnchor.constraint(equalTo: other.bottomAnchor, constant: bottom),
             leadingAnchor.constraint(equalTo: other.leadingAnchor, constant: leading),
-            trailingAnchor.constraint(equalTo: other.trailingAnchor, constant: -trailing),
+            trailingAnchor.constraint(equalTo: other.trailingAnchor, constant: trailing),
         ])
     }
 }
