@@ -372,15 +372,20 @@ class ConversationListActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.END
             }
-            val time = ctx.text("", 11.5f).apply { setTextColor(StreamColors.TEXT_SUB); maxLines = 1 }
+            val time = ctx.text("", 11.5f).apply {
+                setTextColor(StreamColors.TEXT_SUB)
+                setSingleLine(true)
+                gravity = Gravity.END
+            }
             val badge = ctx.text("", 10.5f, true).apply {
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
                 minWidth = ctx.dp(20)
             }
-            rightCol.addView(time)
-            val bLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, ctx.dp(20)).apply {
-                topMargin = ctx.dp(5)
+            rightCol.addView(time, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            val bLp = LinearLayout.LayoutParams(ctx.dp(22), ctx.dp(20)).apply {
+                topMargin = ctx.dp(4)
+                gravity = Gravity.END
             }
             rightCol.addView(badge, bLp)
 
