@@ -58,8 +58,27 @@ class ConversationListActivity : AppCompatActivity() {
             setPadding(dp(7), dp(7), dp(7), dp(7))
             setOnClickListener { showNewChatSheet() }
         }
+        val toolsBtn = text("工具", 14f, true).apply {
+            setTextColor(StreamColors.BLUE)
+            setPadding(dp(10), dp(8), dp(8), dp(8))
+            setOnClickListener { startActivity(Intent(this@ConversationListActivity, SdkToolsActivity::class.java)) }
+        }
+        val logoutBtn = text("退出", 13f, false).apply {
+            setTextColor(StreamColors.TEXT_SUB)
+            setPadding(dp(8), dp(8), dp(10), dp(8))
+            setOnClickListener {
+                scope.launch {
+                    AppSession.logout()
+                    startActivity(Intent(this@ConversationListActivity, LoginActivity::class.java))
+                    finish()
+                }
+            }
+        }
+        statusLabel.setPadding(dp(8), 0, 0, 0)
         header.addView(title)
         header.addView(statusLabel)
+        header.addView(toolsBtn)
+        header.addView(logoutBtn)
         header.addView(composeBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
         content.addView(header)
 
